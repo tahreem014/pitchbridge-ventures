@@ -136,8 +136,8 @@ describe("Proposals page: founder", () => {
     await screen.findByText("Kwame Mensah");
     const links = screen.getAllByRole("link", { name: "Open agreement" });
     expect(links.map(l => l.getAttribute("href")).sort()).toEqual(["/app/agreements/ag-1", "/app/agreements/ag-2"]);
-    expect(screen.getByText("Waiting for confirmations")).toBeInTheDocument();
-    expect(screen.getByText("Signed")).toBeInTheDocument();
+    expect(screen.getByText("Pending signatures")).toBeInTheDocument();
+    expect(screen.getByText("Fully signed")).toBeInTheDocument();
   });
 
   it("shows no agreement for older deals that have none, or for proposals that were not accepted", async () => {

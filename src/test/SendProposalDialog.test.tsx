@@ -71,8 +71,10 @@ describe("SendProposalDialog", () => {
       idea_id: "idea-1",
       investor_id: "investor-1",
       entrepreneur_id: "founder-1",
+      participation_type: "investor",
       amount: 50000,
       equity: 8,
+      terms: { investment_form: "equity" },
       message: "Great traction, let us talk.",
     });
     expect(toast.success).toHaveBeenCalledWith("Proposal sent");

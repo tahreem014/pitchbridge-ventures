@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Heart, TrendingUp, Eye, ArrowUpRight } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
+import { PresenterBadge } from "@/components/pitch/PresenterBadge";
 
 export interface IdeaCard {
   id: string;
@@ -15,6 +16,9 @@ export interface IdeaCard {
   funding_raised: number;
   cover_image_url?: string | null;
   views_count?: number;
+  // Individual or company pitch; the badge only shows when the list selected it.
+  presenter_type?: string | null;
+  company_name?: string | null;
 }
 
 const stageColors: Record<string, string> = {
@@ -54,6 +58,7 @@ export const IdeaCardItem = ({ idea, onFav, isFav }: { idea: IdeaCard; onFav?: (
           </div>
           <ArrowUpRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
         </div>
+        {idea.presenter_type && <div className="mt-2 min-w-0"><PresenterBadge type={idea.presenter_type} companyName={idea.company_name} className="text-[11px]" /></div>}
         {idea.tagline && <p className="text-sm text-muted-foreground mt-2 line-clamp-2">{idea.tagline}</p>}
         <div className="mt-4 space-y-2">
           <div className="flex items-center justify-between text-xs">

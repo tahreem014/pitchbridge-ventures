@@ -1,10 +1,13 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import {
-  AgreementTerms, TermsForm, confirmedNow, counterpartOf, describeChanges, describeEvent, firstName, formFromAgreement, formatDay,
-  impliedValuation, myParty, nextStep, scheduleTotal, sortAgreements, summarizeAgreements, summaryLine, termsFromForm, toTerms, turnOf, validateTerms,
+  AgreementTerms, SIGNING_LABELS, TermsForm, confirmedNow, consentStatement, counterpartOf, describeChanges, describeEvent, firstName, formFromAgreement, formatDay,
+  impliedValuation, isOpenForSigning, maskEmail, myParty, needsTemplateUpgrade, nextStep, normalizeLegalName, scheduleTotal, signByLabel, signingStatus,
+  sortAgreements, summarizeAgreements, summaryLine, termsFromForm, toAgreementItem, toTerms, turnOf, validateLegalName, validateTerms,
 } from "@/lib/agreements";
-import { AGREEMENT_ID, FOUNDER_ID, INVESTOR_ID, confirmation, draftAgreement, makeAgreement } from "./agreementFixtures";
+import {
+  AGREEMENT_ID, FOUNDER_ID, INVESTOR_ID, confirmation, draftAgreement, fullySignedAgreement, makeAgreement, partiallySignedAgreement, pendingAgreement, signature,
+} from "./agreementFixtures";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 
@@ -167,12 +170,22 @@ describe("reading an agreement", () => {
   });
 
   it("describes the next step in plain words", () => {
-    expect(nextStep(draftAgreement(), INVESTOR_ID)).toBe("Read the terms, change anything you need, then confirm.");
-    const investorConfirmed = draftAgreement({ confirmations: [confirmation({ version: 2 })] });
-    expect(nextStep(investorConfirmed, INVESTOR_ID)).toBe("You confirmed version 2. Waiting for Tahrem to confirm.");
-    expect(nextStep(investorConfirmed, FOUNDER_ID)).toBe("Priya confirmed version 2. Read it, and confirm if you agree.");
-    expect(nextStep(makeAgreement(), FOUNDER_ID)).toMatch(/^Signed on Oct 26, 2026 at .*\. \$40,000 counts as raised\.$/);
+    expect(nextStep(pendingAgreement(), INVESTOR_ID)).toBe("Read the terms, change anything you need, then sign.");
+    const investorSigned = partiallySignedAgreement();
+    expect(nextStep(investorSigned, INVESTOR_ID)).toBe("You signed version 2. Waiting for Tahrem to sign.");
+    expect(nextStep(investorSigned, FOUNDER_ID)).toBe("Priya signed version 2. Read it, and sign if you agree.");
+    expect(nextStep(makeAgreement(), FOUNDER_ID)).toMatch(/^Fully signed on Oct 26, 2026 at .*\. \$40,000 counts as raised\.$/);
     expect(nextStep(makeAgreement({ status: "cancelled" }), FOUNDER_ID)).toBe("This agreement was cancelled, so the money does not count.");
+  });
+
+  it("describes a rejected and an expired agreement, and an old-template draft", () => {
+    const rejected = makeAgreement({ status: "rejected", executedAt: null, rejectedAt: "2026-10-27T00:00:00Z", rejectedBy: FOUNDER_ID, rejectionReason: "Equity too low" });
+    expect(nextStep(rejected, INVESTOR_ID)).toBe('Tahrem rejected this agreement: "Equity too low". The money does not count.');
+    expect(nextStep(rejected, FOUNDER_ID)).toBe('You rejected this agreement: "Equity too low". The money does not count.');
+    expect(nextStep({ ...rejected, rejectionReason: null }, INVESTOR_ID)).toBe("Tahrem rejected this agreement. The money does not count.");
+    expect(nextStep(makeAgreement({ status: "expired", executedAt: null, expiredAt: "2026-10-27T00:00:00Z" }), INVESTOR_ID))
+      .toBe("This agreement expired before both parties signed, so the money does not count.");
+    expect(nextStep(draftAgreement(), INVESTOR_ID)).toMatch(/older template/);
   });
 
   it("summarises each type in one line", () => {
@@ -205,6 +218,17 @@ describe("timeline wording", () => {
     expect(describeEvent(event({ event: "executed", version: 3 }), "Priya")).toBe("Both parties confirmed version 3. The agreement is signed");
     expect(describeEvent(event({ event: "cancelled" }), "Priya")).toBe("Priya cancelled the agreement");
     expect(describeEvent(event({ event: "brand_new" }), "Priya")).toContain("brand_new");
+  });
+
+  it("describes the electronic signing events", () => {
+    expect(describeEvent(event({ event: "reviewed", version: 2 }), "Priya")).toBe("Priya reviewed version 2");
+    expect(describeEvent(event({ event: "signed", version: 2 }), "Priya")).toBe("Priya signed version 2 electronically");
+    expect(describeEvent(event({ event: "executed", version: 3, details: { method: "typed_name_otp" } }), "Priya")).toBe("Both parties signed version 3. The agreement is fully signed");
+    expect(describeEvent(event({ event: "rejected", details: { reason: "Too low" } }), "Tahrem")).toBe('Tahrem rejected the agreement: "Too low"');
+    expect(describeEvent(event({ event: "rejected", details: { reason: null } }), "Tahrem")).toBe("Tahrem rejected the agreement");
+    expect(describeEvent(event({ event: "expired", actorId: null }), "Someone")).toBe("The agreement expired before both parties signed");
+    expect(describeEvent(event({ event: "pdf_stored", actorId: null }), "Someone")).toBe("The signed PDF was stored");
+    expect(describeEvent(event({ event: "template_upgraded", version: 3 }), "Someone")).toMatch(/moved to electronic signing \(now version 3\)/);
   });
 
   it("names changed fields and keeps unknown ones", () => {

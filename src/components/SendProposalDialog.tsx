@@ -1,15 +1,18 @@
 import { useState } from "react";
 import { Loader2, Send } from "lucide-react";
 import { toast } from "sonner";
-import { z } from "zod";
 import { supabase } from "@/integrations/supabase/client";
+import type { Json } from "@/integrations/supabase/types";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
+import { ParticipationFields, ParticipationTypePicker } from "@/components/proposals/ParticipationFields";
+import {
+  FormErrors, LIMITS, PARTICIPATION_HELP, ParticipationForm, ParticipationType, emptyParticipationForm, participationPayload, validateParticipation,
+} from "@/lib/participation";
 
 export interface ProposalIdea {
   id: string;
@@ -19,19 +22,8 @@ export interface ProposalIdea {
   equity_offered?: number | null;
 }
 
-const schema = z.object({
-  amount: z.number({ invalid_type_error: "Enter an amount" })
-    .positive("Amount must be greater than zero")
-    .max(999_999_999_999, "Amount is too large"),
-  equity: z.number({ invalid_type_error: "Enter a valid percentage" })
-    .gt(0, "Equity must be greater than zero")
-    .max(100, "Equity cannot be more than 100%")
-    .optional(),
-  message: z.string().trim().max(1000, "Keep the message under 1,000 characters"),
-});
-
-type Errors = Partial<Record<"amount" | "equity" | "message", string>>;
-
+// A participant proposes how they want to take part in a startup (co-founder, equity holder, investor or contractor)
+// and the terms. The founder then accepts, declines or counters it on the Proposals page.
 export const SendProposalDialog = ({
   open, onOpenChange, idea, investorId,
 }: {
@@ -40,58 +32,51 @@ export const SendProposalDialog = ({
   idea: ProposalIdea;
   investorId: string;
 }) => {
-  const [amount, setAmount] = useState("");
-  const [equity, setEquity] = useState("");
-  const [message, setMessage] = useState("");
-  const [errors, setErrors] = useState<Errors>({});
+  const [form, setForm] = useState<ParticipationForm>(emptyParticipationForm("investor"));
+  const [errors, setErrors] = useState<FormErrors>({});
   const [submitting, setSubmitting] = useState(false);
 
+  const reset = () => { setForm(emptyParticipationForm("investor")); setErrors({}); };
   const handleOpenChange = (next: boolean) => {
     if (submitting) return;
-    if (!next) { setAmount(""); setEquity(""); setMessage(""); setErrors({}); }
+    if (!next) reset();
     onOpenChange(next);
   };
+  const patch = (change: Partial<ParticipationForm>) => setForm(f => ({ ...f, ...change }));
+  // Switching type keeps the message but starts the terms afresh, so nothing from another type is sent.
+  const chooseType = (type: ParticipationType) => { setForm(f => ({ ...emptyParticipationForm(type), message: f.message })); setErrors({}); };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsed = schema.safeParse({
-      amount: amount.trim() === "" ? undefined : Number(amount),
-      equity: equity.trim() === "" ? undefined : Number(equity),
-      message,
-    });
-    if (!parsed.success) {
-      const next: Errors = {};
-      for (const issue of parsed.error.issues) {
-        const field = issue.path[0] as keyof Errors;
-        next[field] ??= amount.trim() === "" && field === "amount" ? "Enter an amount" : issue.message;
-      }
-      setErrors(next);
-      return;
-    }
+    const problems = validateParticipation(form);
+    if (Object.keys(problems).length > 0) { setErrors(problems); return; }
     setErrors({});
     setSubmitting(true);
+    const payload = participationPayload(form);
     const { error } = await supabase.from("proposals").insert({
       idea_id: idea.id,
       investor_id: investorId,
       entrepreneur_id: idea.user_id,
-      amount: parsed.data.amount,
-      equity: parsed.data.equity ?? null,
-      message: parsed.data.message || null,
+      participation_type: payload.participation_type,
+      amount: payload.amount,
+      equity: payload.equity,
+      terms: payload.terms as unknown as Json,
+      message: payload.message,
     });
     setSubmitting(false);
     if (error) { toast.error(error.message); return; }
     toast.success("Proposal sent");
-    setAmount(""); setEquity(""); setMessage("");
+    reset();
     onOpenChange(false);
   };
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="font-display text-xl">Send a proposal</DialogTitle>
           <DialogDescription>
-            Make an offer to the founder of <span className="font-medium text-foreground">{idea.title}</span>.
+            Choose how you want to take part in <span className="font-medium text-foreground">{idea.title}</span>, then propose your terms.
           </DialogDescription>
         </DialogHeader>
 
@@ -107,41 +92,27 @@ export const SendProposalDialog = ({
         </div>
 
         <form onSubmit={submit} className="space-y-4" noValidate>
-          <div>
-            <Label htmlFor="proposal-amount">Investment amount (USD)</Label>
-            <div className="relative mt-1.5">
-              <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
-              <Input
-                id="proposal-amount" type="number" inputMode="decimal" min="0" step="any" autoFocus
-                value={amount} onChange={e => setAmount(e.target.value)} placeholder="50,000"
-                className="pl-7" aria-invalid={!!errors.amount}
-              />
-            </div>
-            {errors.amount && <p className="mt-1 text-xs text-destructive">{errors.amount}</p>}
+          <div className="space-y-2">
+            <p className="text-sm font-medium">How do you want to take part?</p>
+            <ParticipationTypePicker value={form.type} onChange={chooseType} />
+            <p className="text-xs text-muted-foreground">{PARTICIPATION_HELP[form.type].detail}</p>
           </div>
 
-          <div>
-            <Label htmlFor="proposal-equity">Equity requested <span className="text-muted-foreground font-normal">(optional)</span></Label>
-            <div className="relative mt-1.5">
-              <Input
-                id="proposal-equity" type="number" inputMode="decimal" min="0" max="100" step="any"
-                value={equity} onChange={e => setEquity(e.target.value)} placeholder="8"
-                className="pr-8" aria-invalid={!!errors.equity}
-              />
-              <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">%</span>
-            </div>
-            {errors.equity && <p className="mt-1 text-xs text-destructive">{errors.equity}</p>}
-          </div>
+          <ParticipationFields form={form} errors={errors} onChange={patch} idPrefix="proposal" />
 
           <div>
             <Label htmlFor="proposal-message">Message <span className="text-muted-foreground font-normal">(optional)</span></Label>
             <Textarea
-              id="proposal-message" rows={4} maxLength={1000} className="mt-1.5"
-              value={message} onChange={e => setMessage(e.target.value)}
+              id="proposal-message" rows={3} maxLength={LIMITS.message} className="mt-1.5"
+              value={form.message} onChange={e => patch({ message: e.target.value })}
               placeholder="Introduce yourself and say why this venture interests you."
             />
             {errors.message && <p className="mt-1 text-xs text-destructive">{errors.message}</p>}
           </div>
+
+          <p className="text-xs text-muted-foreground">
+            Nothing is agreed until the founder accepts and you both sign the agreement. Equity, ownership and pay are only what the signed agreement says.
+          </p>
 
           <DialogFooter className="gap-2 sm:gap-0">
             <Button type="button" variant="outline" onClick={() => handleOpenChange(false)} disabled={submitting}>Cancel</Button>

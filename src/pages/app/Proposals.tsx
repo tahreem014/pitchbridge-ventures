@@ -11,7 +11,10 @@ import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { displayName } from "@/lib/messages";
 import { AgreementStatus, formatMoney } from "@/lib/portfolio";
-import { Filter, ProposalAction, ProposalItem, Side, firstName, formatTerms } from "@/lib/proposals";
+import { Filter, ProposalAction, ProposalItem, Side, TypeFilter, counterOf, firstName, formatTerms, offerOf } from "@/lib/proposals";
+import { PARTICIPATION_LABELS, describeOffer, participationTypeOf, readProposalTerms } from "@/lib/participation";
+import { documentName } from "@/lib/agreementCore";
+import type { Json } from "@/integrations/supabase/types";
 
 const SUCCESS: Record<ProposalAction, string> = {
   accept: "Proposal accepted",
@@ -23,22 +26,50 @@ const SUCCESS: Record<ProposalAction, string> = {
 
 type Confirm = { item: ProposalItem; action: Exclude<ProposalAction, "counter"> };
 
-const confirmCopy = ({ item, action }: Confirm) => {
+// Co-founder, equity holder and contractor proposals: nothing about money unless there is some.
+const participationCopy = ({ item, action }: Confirm) => {
   const name = firstName(item.counterpart.name);
   const idea = item.idea?.title ?? "this idea";
+  const role = PARTICIPATION_LABELS[item.participationType].toLowerCase();
+  const doc = documentName(item);
+  const offer = describeOffer(offerOf(item));
+  const signing = `This starts the ${doc.toLowerCase()}, which you both review and sign. Nothing takes effect, and no equity or ownership is given, until you have both signed it.`;
+  switch (action) {
+    case "accept":
+      return { title: "Accept this proposal?", body: `You are accepting ${name}'s proposal to join ${idea} as ${role}: ${offer}. ${signing}`, cta: "Accept proposal", destructive: false };
+    case "decline":
+      return { title: "Decline this proposal?", body: `${name} will be told that you declined their proposal to join ${idea} as ${role} (${offer}).`, cta: "Decline proposal", destructive: true };
+    case "withdraw":
+      return { title: "Withdraw your proposal?", body: `Your proposal to join ${idea} as ${role} (${offer}) will be withdrawn and ${name} will be told.`, cta: "Withdraw proposal", destructive: true };
+    case "accept_counter": {
+      const counter = counterOf(item);
+      return {
+        title: "Accept the counter-proposal?",
+        body: `You will join ${idea} as ${role} on ${name}'s terms: ${counter ? describeOffer(counter) : offer}. ${signing}`,
+        cta: "Accept counter-proposal", destructive: false,
+      };
+    }
+  }
+};
+
+const confirmCopy = ({ item, action }: Confirm) => {
+  if (item.participationType !== "investor") return participationCopy({ item, action });
+  const name = firstName(item.counterpart.name);
+  const idea = item.idea?.title ?? "this idea";
+  const offered = item.amount ?? 0; // an investor proposal always has an amount
   switch (action) {
     case "accept":
       return {
         title: "Accept this proposal?",
-        body: `You are accepting ${name}'s offer of ${formatTerms(item.amount, item.equity)} for ${idea}. This starts an investment agreement that you both review and confirm. The ${formatMoney(item.amount)} only counts as raised once you have both confirmed it.`,
+        body: `You are accepting ${name}'s offer of ${formatTerms(offered, item.equity)} for ${idea}. This starts an investment agreement that you both review and confirm. The ${formatMoney(offered)} only counts as raised once you have both confirmed it.`,
         cta: "Accept proposal", destructive: false,
       };
     case "decline":
-      return { title: "Decline this proposal?", body: `${name} will be told that you declined their offer of ${formatTerms(item.amount, item.equity)} for ${idea}.`, cta: "Decline proposal", destructive: true };
+      return { title: "Decline this proposal?", body: `${name} will be told that you declined their offer of ${formatTerms(offered, item.equity)} for ${idea}.`, cta: "Decline proposal", destructive: true };
     case "withdraw":
-      return { title: "Withdraw your proposal?", body: `Your offer of ${formatTerms(item.amount, item.equity)} for ${idea} will be withdrawn and ${name} will be told.`, cta: "Withdraw proposal", destructive: true };
+      return { title: "Withdraw your proposal?", body: `Your offer of ${formatTerms(offered, item.equity)} for ${idea} will be withdrawn and ${name} will be told.`, cta: "Withdraw proposal", destructive: true };
     case "accept_counter": {
-      const amount = item.counterAmount ?? item.amount;
+      const amount = item.counterAmount ?? offered;
       return {
         title: "Accept the counter-offer?",
         body: `You will invest ${formatTerms(amount, item.counterEquity ?? item.equity)} in ${idea}. This starts an investment agreement that you both review and confirm. The ${formatMoney(amount)} only counts as raised once you have both confirmed it.`,
@@ -58,6 +89,7 @@ const Proposals = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
+  const [typeFilter, setTypeFilter] = useState<TypeFilter>("all");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [counterFor, setCounterFor] = useState<ProposalItem | null>(null);
@@ -67,15 +99,16 @@ const Proposals = () => {
     if (initial) { setLoading(true); setError(null); }
     const mine = side === "investor" ? "investor_id" : "entrepreneur_id";
     const { data, error: failed } = await supabase.from("proposals")
-      .select("id, investor_id, entrepreneur_id, amount, equity, message, status, counter_amount, counter_equity, counter_message, created_at, ideas(id, title, category), agreements(id, status)")
+      .select("id, investor_id, entrepreneur_id, participation_type, amount, equity, terms, message, status, counter_amount, counter_equity, counter_terms, counter_message, created_at, ideas(id, title, category), agreements(id, status)")
       .eq(mine, userId)
       .order("created_at", { ascending: false });
     if (failed) { setError(failed.message); setLoading(false); return; }
 
     const otherId = (row: { investor_id: string; entrepreneur_id: string }) => (side === "investor" ? row.entrepreneur_id : row.investor_id);
     const ids = [...new Set(data.map(otherId))];
+    // The founder reviews the participant's public profile before answering.
     const { data: people } = ids.length
-      ? await supabase.from("profiles").select("id, full_name, avatar_url, headline, company").in("id", ids)
+      ? await supabase.from("profiles").select("id, full_name, avatar_url, headline, company, bio, location, website").in("id", ids)
       : { data: [] };
     const byId = new Map((people ?? []).map(p => [p.id, p]));
 
@@ -86,11 +119,14 @@ const Proposals = () => {
       return {
         id: row.id,
         status: row.status,
-        amount: Number(row.amount),
+        participationType: participationTypeOf(row.participation_type),
+        amount: row.amount == null ? null : Number(row.amount),
         equity: row.equity == null ? null : Number(row.equity),
+        terms: readProposalTerms(row.terms),
         message: row.message,
         counterAmount: row.counter_amount == null ? null : Number(row.counter_amount),
         counterEquity: row.counter_equity == null ? null : Number(row.counter_equity),
+        counterTerms: row.counter_terms == null ? null : readProposalTerms(row.counter_terms),
         counterMessage: row.counter_message,
         createdAt: row.created_at,
         idea: idea ?? null,
@@ -101,6 +137,9 @@ const Proposals = () => {
           avatar: person?.avatar_url ?? null,
           headline: person?.headline ?? null,
           company: person?.company ?? null,
+          bio: person?.bio ?? null,
+          location: person?.location ?? null,
+          website: person?.website ?? null,
         },
       };
     }));
@@ -109,7 +148,7 @@ const Proposals = () => {
   }, [userId, role, side]);
 
   useEffect(() => { load(true); }, [load]);
-  useEffect(() => { setFilter("all"); }, [side]);
+  useEffect(() => { setFilter("all"); setTypeFilter("all"); }, [side]);
 
   // Live: the other person answering (or a new proposal arriving) shows up without a refresh.
   useEffect(() => {
@@ -127,7 +166,11 @@ const Proposals = () => {
     const { error: failed } = await supabase.rpc("respond_to_proposal", {
       _proposal_id: item.id,
       _action: action,
-      ...(terms ? { _amount: terms.amount, _equity: terms.equity ?? undefined, _message: terms.message || undefined } : {}),
+      // Empty values are left out, so the database receives NULL. Counter terms go only with non-investor proposals.
+      ...(terms ? {
+        _amount: terms.amount ?? undefined, _equity: terms.equity ?? undefined, _message: terms.message || undefined,
+        ...(terms.terms ? { _terms: terms.terms as unknown as Json } : {}),
+      } : {}),
     });
     setBusyId(null);
     // Whatever happened, show the true state (for example if the other person answered first).
@@ -151,13 +194,13 @@ const Proposals = () => {
           <h2 className="font-display text-2xl font-bold">{side === "founder" ? "Proposals you received" : "Proposals you sent"}</h2>
           <p className="text-sm text-muted-foreground mt-1">
             {side === "founder"
-              ? "Review offers from investors. Accept, counter with your own terms, or decline."
+              ? "Review requests to join your startups as a co-founder, equity holder, investor or contractor. Accept, counter with your own terms, or decline."
               : "Track your offers and answer any counter-offers from founders."}
           </p>
         </div>
 
         <ProposalsView
-          side={side} items={items} filter={filter} onFilter={setFilter}
+          side={side} items={items} filter={filter} onFilter={setFilter} typeFilter={typeFilter} onTypeFilter={setTypeFilter}
           loading={loading} error={error} onRetry={() => load(true)} busyId={busyId} onAction={onAction}
         />
       </div>

@@ -1,4 +1,5 @@
 import { format, startOfMonth, subMonths } from "date-fns";
+import type { AgreementStatus } from "@/lib/agreementCore";
 
 export type ProposalStatus = "pending" | "countered" | "accepted" | "rejected" | "withdrawn";
 
@@ -12,7 +13,8 @@ export const STAGE_LABELS: Record<(typeof STAGE_ORDER)[number], string> = {
   idea: "Idea", prototype: "Prototype", mvp: "MVP", early_revenue: "Early revenue", scaling: "Scaling",
 };
 
-export type AgreementStatus = "draft" | "executed" | "cancelled";
+// draft = waiting for signatures; executed = fully signed; cancelled, rejected and expired never count.
+export type { AgreementStatus };
 
 // Accepting a proposal starts an investment agreement. The money only counts once both sides have confirmed it.
 // Deals accepted before agreements existed have none, and still count.

@@ -1,7 +1,8 @@
 import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
-import { Check, CheckCircle2, FileSignature, Hourglass, Inbox, MessageSquare, Reply, Undo2, X } from "lucide-react";
+import { Check, CheckCircle2, ExternalLink, FileSignature, Hourglass, Inbox, MapPin, MessageSquare, Reply, Undo2, X } from "lucide-react";
 import { StatusBadge } from "@/components/agreements/AgreementBits";
+import { ParticipationBadge } from "@/components/proposals/ParticipationBadge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -10,10 +11,13 @@ import { KpiCard } from "@/components/charts/kit";
 import { STATUS_COLORS } from "@/components/charts/theme";
 import { cn } from "@/lib/utils";
 import { initialsOf } from "@/lib/messages";
+import { safeHttpUrl } from "@/lib/microsite";
 import { STATUS_LABELS, formatMoney } from "@/lib/portfolio";
+import { documentName } from "@/lib/agreementCore";
+import { PARTICIPATION_LABELS, describeOffer, offerDetails, offerHeadline, offerSubline } from "@/lib/participation";
 import {
-  FILTERS, FILTER_LABELS, Filter, ProposalAction, ProposalItem, Side,
-  actionsFor, countByFilter, filterItems, firstName, formatTerms, sortItems, statusHint, summarize,
+  FILTERS, FILTER_LABELS, Filter, ProposalAction, ProposalItem, Side, TYPE_FILTERS, TypeFilter,
+  actionsFor, countByFilter, countByType, counterOf, filterByType, filterItems, firstName, formatTerms, offerOf, sortItems, statusHint, summarize,
 } from "@/lib/proposals";
 
 const ACTIONS: Record<ProposalAction, { label: string; icon: typeof Check; className: string; variant: "default" | "outline" | "ghost" }> = {
@@ -24,13 +28,28 @@ const ACTIONS: Record<ProposalAction, { label: string; icon: typeof Check; class
   withdraw: { label: "Withdraw", icon: Undo2, variant: "ghost", className: "text-muted-foreground" },
 };
 
+const Terms = ({ rows }: { rows: { label: string; value: string }[] }) => (
+  <dl className="mt-3 grid gap-x-4 gap-y-1.5 rounded-xl bg-muted/40 px-4 py-3 text-sm sm:grid-cols-[150px_1fr]">
+    {rows.map(r => (
+      <div key={r.label} className="contents">
+        <dt className="text-xs font-medium text-muted-foreground sm:pt-0.5">{r.label}</dt>
+        <dd className="whitespace-pre-line break-words">{r.value}</dd>
+      </div>
+    ))}
+  </dl>
+);
+
 const ProposalCard = ({ item, side, busy, onAction }: {
   item: ProposalItem; side: Side; busy: boolean; onAction: (item: ProposalItem, action: ProposalAction) => void;
 }) => {
   const { counterpart: person } = item;
   const subtitle = [person.headline, person.company].filter(Boolean).join(" · ");
   const hint = statusHint(side, item);
-  const showCounter = item.status === "countered" && item.counterAmount != null;
+  const investor = item.participationType === "investor";
+  const counter = counterOf(item);
+  const offer = offerOf(item);
+  const details = offerDetails(offer);
+  const website = side === "founder" ? safeHttpUrl(person.website) : null;
 
   return (
     <Card className="glass-card p-5">
@@ -46,12 +65,26 @@ const ProposalCard = ({ item, side, busy, onAction }: {
           </div>
         </div>
         <div className="sm:text-right">
-          <div className="font-display text-xl font-bold">{formatMoney(item.amount)}</div>
-          <div className="text-xs text-muted-foreground">{item.equity != null ? `${Number(item.equity)}% equity` : "No equity specified"}</div>
+          <div className="font-display text-xl font-bold">{offerHeadline(offer)}</div>
+          <div className="text-xs text-muted-foreground">{offerSubline(offer)}</div>
         </div>
       </div>
 
+      {/* The founder reviews who is asking before deciding: their public profile. */}
+      {side === "founder" && (person.bio || person.location || website) && (
+        <div className="mt-3 rounded-xl border border-border px-4 py-3 text-sm" data-testid="participant-profile">
+          {person.bio && <p className="line-clamp-3 text-muted-foreground">{person.bio}</p>}
+          {(person.location || website) && (
+            <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+              {person.location && <span className="inline-flex items-center gap-1"><MapPin className="h-3 w-3" /> {person.location}</span>}
+              {website && <a href={website} target="_blank" rel="noopener noreferrer nofollow" className="inline-flex items-center gap-1 text-primary hover:underline"><ExternalLink className="h-3 w-3" /> {new URL(website).hostname.replace(/^www\./, "")}</a>}
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+        <ParticipationBadge type={item.participationType} />
         <span className="text-muted-foreground">{side === "founder" ? "For" : "To"}</span>
         {item.idea
           ? <Link to={`/app/ideas/${item.idea.id}`} className="font-medium hover:text-primary">{item.idea.title}</Link>
@@ -63,20 +96,29 @@ const ProposalCard = ({ item, side, busy, onAction }: {
         <span className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(item.createdAt), { addSuffix: true })}</span>
       </div>
 
+      {details.length > 0 && <Terms rows={details} />}
+
       {item.message && (
         <blockquote className="mt-3 rounded-xl bg-muted/60 px-4 py-3 text-sm text-muted-foreground">&ldquo;{item.message}&rdquo;</blockquote>
       )}
 
-      {showCounter && (
+      {counter && (
         <div className="mt-3 rounded-xl border-l-4 px-4 py-3 text-sm" style={{ borderColor: STATUS_COLORS.countered, background: "hsl(var(--muted) / 0.5)" }}>
-          <div className="font-medium">{side === "investor" ? "Counter-offer" : "Your counter-offer"}: {formatTerms(Number(item.counterAmount), item.counterEquity)}</div>
+          {investor ? (
+            <div className="font-medium">{side === "investor" ? "Counter-offer" : "Your counter-offer"}: {formatTerms(Number(item.counterAmount), item.counterEquity)}</div>
+          ) : (
+            <>
+              <div className="font-medium">{side === "investor" ? "Counter-proposal" : "Your counter-proposal"}: {describeOffer(counter)}</div>
+              <Terms rows={offerDetails(counter)} />
+            </>
+          )}
           {item.counterMessage && <p className="mt-1 text-muted-foreground">&ldquo;{item.counterMessage}&rdquo;</p>}
         </div>
       )}
 
       {item.status === "accepted" && item.agreement && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border px-4 py-3 text-sm">
-          <span className="flex items-center gap-2"><FileSignature className="h-4 w-4 text-primary" /> Investment agreement <StatusBadge status={item.agreement.status} /></span>
+          <span className="flex items-center gap-2"><FileSignature className="h-4 w-4 text-primary" /> {documentName(item)} <StatusBadge status={item.agreement.status} /></span>
           <Link to={`/app/agreements/${item.agreement.id}`}><Button size="sm" variant="outline">Open agreement</Button></Link>
         </div>
       )}
@@ -100,11 +142,13 @@ const ProposalCard = ({ item, side, busy, onAction }: {
   );
 };
 
-export const ProposalsView = ({ side, items, filter, onFilter, loading = false, error = null, onRetry, busyId = null, onAction }: {
+export const ProposalsView = ({ side, items, filter, onFilter, typeFilter = "all", onTypeFilter, loading = false, error = null, onRetry, busyId = null, onAction }: {
   side: Side;
   items: ProposalItem[];
   filter: Filter;
   onFilter: (filter: Filter) => void;
+  typeFilter?: TypeFilter;
+  onTypeFilter?: (filter: TypeFilter) => void;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -121,9 +165,13 @@ export const ProposalsView = ({ side, items, filter, onFilter, loading = false, 
     );
   }
 
-  const stats = summarize(items, side);
-  const counts = countByFilter(items);
-  const shown = sortItems(filterItems(items, filter), side);
+  const ofType = filterByType(items, typeFilter);
+  const stats = summarize(ofType, side);
+  const counts = countByFilter(ofType);
+  const typeCounts = countByType(items);
+  // The type filter only appears once there is more than one kind of proposal to tell apart.
+  const kinds = TYPE_FILTERS.filter(t => t !== "all" && typeCounts[t] > 0).length;
+  const shown = sortItems(filterItems(ofType, filter), side);
   const founder = side === "founder";
 
   return (
@@ -137,6 +185,22 @@ export const ProposalsView = ({ side, items, filter, onFilter, loading = false, 
         <KpiCard icon={CheckCircle2} loading={loading} tone="bg-accent"
           label="Accepted" value={formatMoney(stats.acceptedAmount)} hint={`${stats.acceptedCount} ${stats.acceptedCount === 1 ? "deal" : "deals"}`} />
       </div>
+
+      {onTypeFilter && (kinds > 1 || typeFilter !== "all") && (
+        <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Filter proposals by participation type">
+          {TYPE_FILTERS.filter(t => t === "all" || typeCounts[t] > 0).map(t => (
+            <button
+              key={t} type="button" role="tab" aria-selected={typeFilter === t} onClick={() => onTypeFilter(t)}
+              className={cn(
+                "flex-shrink-0 rounded-full border px-3.5 py-1 text-xs transition-colors",
+                typeFilter === t ? "border-accent bg-accent text-accent-foreground" : "border-border bg-card hover:bg-muted",
+              )}
+            >
+              {t === "all" ? "All types" : PARTICIPATION_LABELS[t]} <span className="ml-1 opacity-70">{typeCounts[t]}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1" role="tablist" aria-label="Filter proposals by status">
         {FILTERS.map(f => (

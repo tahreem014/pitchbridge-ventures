@@ -5,6 +5,8 @@
 -- 10 public ideas plus a draft and a private one (to check row-level security hides them),
 -- and, for the first real user in the project: 2 sample ideas, favorites, proposals,
 -- messages and notifications. Safe to re-run.
+-- Sections 6 to 11 were added later: more investors and proposals, protected pitches, agreements,
+-- public microsites, idea views and a pitch version history (microsites and views go with the demo users and ideas below).
 --
 -- Remove everything again:
 --   DELETE FROM public.ideas WHERE id::text LIKE 'a0000000-%';
@@ -416,32 +418,56 @@ CREATE OR REPLACE FUNCTION pg_temp.seed_agreement(
   _id uuid, _proposal uuid, _type text, _terms jsonb, _version integer, _status text,
   _created timestamptz, _executed timestamptz, _cancelled timestamptz
 ) RETURNS void LANGUAGE plpgsql AS $f$
-DECLARE p public.proposals%ROWTYPE; _clean jsonb; _parties jsonb;
+DECLARE p public.proposals%ROWTYPE; _clean jsonb; _parties jsonb; _tpl text;
 BEGIN
   SELECT * INTO p FROM public.proposals WHERE id = _proposal;
   IF NOT FOUND THEN RETURN; END IF;
   _clean := public.normalize_agreement_terms(_type, _terms);
+  -- Signed and cancelled ones are history from before electronic signing (old template, one-click confirmations);
+  -- the drafts are open for electronic signatures, like any new agreement.
+  _tpl := CASE WHEN _status = 'draft' THEN 'agreement-template-v2' ELSE 'agreement-template-v1' END;
   IF _status = 'executed' THEN
     _parties := jsonb_build_object(
       'investor', jsonb_build_object('id', p.investor_id, 'name', (SELECT full_name FROM public.profiles WHERE id = p.investor_id), 'email', (SELECT email FROM auth.users WHERE id = p.investor_id)),
       'entrepreneur', jsonb_build_object('id', p.entrepreneur_id, 'name', (SELECT full_name FROM public.profiles WHERE id = p.entrepreneur_id), 'email', (SELECT email FROM auth.users WHERE id = p.entrepreneur_id)));
   END IF;
-  INSERT INTO public.agreements (id, proposal_id, idea_id, investor_id, entrepreneur_id, agreement_type, amount, terms, version, terms_hash, status, parties, executed_at, cancelled_at, created_at, updated_at)
+  INSERT INTO public.agreements (id, proposal_id, idea_id, investor_id, entrepreneur_id, agreement_type, amount, terms, version, terms_hash, status, template_version, parties, executed_at, cancelled_at, created_at, updated_at)
   VALUES (_id, p.id, p.idea_id, p.investor_id, p.entrepreneur_id, _type, p.amount, _clean, _version,
-          public.agreement_hash('agreement-template-v1', p.id, p.idea_id, p.investor_id, p.entrepreneur_id, _type, p.amount, _clean, _version),
-          _status, _parties, _executed, _cancelled, _created, COALESCE(_executed, _cancelled, _created))
+          public.agreement_hash(_tpl, p.id, p.idea_id, p.investor_id, p.entrepreneur_id, _type, p.amount, _clean, _version),
+          _status, _tpl, _parties, _executed, _cancelled, _created, COALESCE(_executed, _cancelled, _created))
   ON CONFLICT (id) DO NOTHING;
 END $f$;
 
+-- On an old-template agreement this is the old one-click confirmation. On a new-template one it is an electronic
+-- signature: the typed name, the consent, and a used-up verified email code, as the signing flow would have left them.
 CREATE OR REPLACE FUNCTION pg_temp.seed_confirmation(_agreement uuid, _user uuid, _version integer, _at timestamptz, _ip text) RETURNS void LANGUAGE plpgsql AS $f$
-DECLARE a public.agreements%ROWTYPE;
+DECLARE a public.agreements%ROWTYPE; _challenge uuid; _name text; _email text; _idea text;
 BEGIN
   SELECT * INTO a FROM public.agreements WHERE id = _agreement;
-  INSERT INTO public.agreement_confirmations (agreement_id, user_id, party, version, terms_hash, name, email, ip_address, user_agent, confirmed_at)
+  _name := (SELECT full_name FROM public.profiles WHERE id = _user);
+  _email := (SELECT email FROM auth.users WHERE id = _user);
+  IF a.template_version = 'agreement-template-v1' THEN
+    INSERT INTO public.agreement_confirmations (agreement_id, user_id, party, version, terms_hash, name, email, ip_address, user_agent, confirmed_at)
+    VALUES (a.id, _user, CASE WHEN a.investor_id = _user THEN 'investor' ELSE 'entrepreneur' END, _version, a.terms_hash,
+            _name, _email, _ip, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36', _at)
+    ON CONFLICT (agreement_id, version, user_id) DO NOTHING;
+    RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.agreement_confirmations WHERE agreement_id = a.id AND version = _version AND user_id = _user) THEN RETURN; END IF;
+  SELECT title INTO _idea FROM public.ideas WHERE id = a.idea_id;
+  INSERT INTO public.agreement_email_challenges (agreement_id, user_id, version, email, code_hash, attempts, created_at, expires_at, verified_at, consumed_at)
+  VALUES (a.id, _user, _version, _email, encode(extensions.digest(gen_random_uuid()::text, 'sha256'), 'hex'), 1,
+          _at - interval '3 minutes', _at + interval '7 minutes', _at - interval '1 minute', _at)
+  RETURNING id INTO _challenge;
+  INSERT INTO public.agreement_events (agreement_id, actor_id, event, version, created_at) VALUES (a.id, _user, 'reviewed', _version, _at - interval '5 minutes');
+  INSERT INTO public.agreement_confirmations
+    (agreement_id, user_id, party, version, terms_hash, name, email, ip_address, user_agent, confirmed_at,
+     signature_method, signature_name, consent_given, consent_text, reviewed_at, email_verified, email_verified_at, challenge_id)
   VALUES (a.id, _user, CASE WHEN a.investor_id = _user THEN 'investor' ELSE 'entrepreneur' END, _version, a.terms_hash,
-          (SELECT full_name FROM public.profiles WHERE id = _user), (SELECT email FROM auth.users WHERE id = _user), _ip,
-          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36', _at)
-  ON CONFLICT (agreement_id, version, user_id) DO NOTHING;
+          _name, _email, _ip, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0 Safari/537.36', _at,
+          'typed_name_otp', _name, true,
+          'I have read version ' || _version || ' of the agreement for "' || COALESCE(_idea, 'this project') || '" in full and I agree to sign it electronically. I understand that typing my full legal name and confirming my email with a one-time code has the same effect as signing on paper.',
+          _at - interval '5 minutes', true, _at - interval '1 minute', _challenge);
 END $f$;
 
 CREATE OR REPLACE FUNCTION pg_temp.seed_event(_agreement uuid, _actor uuid, _event text, _version integer, _details jsonb, _at timestamptz) RETURNS void LANGUAGE sql AS $f$
@@ -535,7 +561,7 @@ BEGIN
   PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000005', daniel, 'created', 1, jsonb_build_object('amount', 25000, 'type', 'equity'), now() - interval '3 days');
   PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000005', daniel, 'terms_updated', 2, jsonb_build_object('changed', jsonb_build_array('agreement_type', 'governing_law', 'interest_rate', 'repayment', 'term_months')), now() - interval '2 days');
   PERFORM pg_temp.seed_confirmation('f0000000-0000-4000-8000-000000000005', daniel, 2, now() - interval '1 day', '203.0.113.40');
-  PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000005', daniel, 'confirmed', 2, jsonb_build_object('party', 'entrepreneur'), now() - interval '1 day');
+  PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000005', daniel, 'signed', 2, jsonb_build_object('party', 'entrepreneur', 'method', 'typed_name_otp'), now() - interval '1 day');
 
   -- Draft: a revenue share Sofia proposed for SkillSwap. Sofia has confirmed version 2; it is the first real user's turn as founder.
   PERFORM pg_temp.seed_agreement('f0000000-0000-4000-8000-000000000006', 'b0000000-0000-4000-8000-000000000019', 'other',
@@ -546,13 +572,178 @@ BEGIN
   PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000006', me, 'created', 1, jsonb_build_object('amount', 5000, 'type', 'other'), now() - interval '4 days');
   PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000006', sofia, 'terms_updated', 2, jsonb_build_object('changed', jsonb_build_array('arrangement_description', 'arrangement_title', 'governing_law')), now() - interval '3 days');
   PERFORM pg_temp.seed_confirmation('f0000000-0000-4000-8000-000000000006', sofia, 2, now() - interval '2 days', '203.0.113.61');
-  PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000006', sofia, 'confirmed', 2, jsonb_build_object('party', 'investor'), now() - interval '2 days');
+  PERFORM pg_temp.seed_event('f0000000-0000-4000-8000-000000000006', sofia, 'signed', 2, jsonb_build_object('party', 'investor', 'method', 'typed_name_otp'), now() - interval '2 days');
 
   INSERT INTO public.notifications (id, user_id, title, body, link, type, read_at, created_at) VALUES
-  ('e0000000-0000-4000-8000-000000000010', me, 'Agreement waiting for you', 'Daniel Reyes confirmed the agreement for LedgerLeaf. Your confirmation is needed.', '/app/agreements/f0000000-0000-4000-8000-000000000005', 'agreement', NULL, now() - interval '1 day'),
-  ('e0000000-0000-4000-8000-000000000011', me, 'Agreement waiting for you', 'Sofia Alvarez confirmed the agreement for SkillSwap. Your confirmation is needed.', '/app/agreements/f0000000-0000-4000-8000-000000000006', 'agreement', NULL, now() - interval '2 days')
+  ('e0000000-0000-4000-8000-000000000010', me, 'Agreement signed by Daniel Reyes', 'Daniel Reyes signed the agreement for LedgerLeaf. Your signature is needed.', '/app/agreements/f0000000-0000-4000-8000-000000000005', 'agreement', NULL, now() - interval '1 day'),
+  ('e0000000-0000-4000-8000-000000000011', me, 'Agreement signed by Sofia Alvarez', 'Sofia Alvarez signed the agreement for SkillSwap. Your signature is needed.', '/app/agreements/f0000000-0000-4000-8000-000000000006', 'agreement', NULL, now() - interval '2 days')
   ON CONFLICT (id) DO NOTHING;
 END
 $do$;
 
 ALTER TABLE public.proposals ENABLE TRIGGER proposals_notify;
+
+-- 9. Entrepreneur microsites (added with the microsite feature).
+--    Public pages at /entrepreneurs/<address> for Amara, Daniel and Sana, plus an UNPUBLISHED one for Lukas
+--    (visitors who are not Lukas must get "not found" for /entrepreneurs/lukas-brandt). The first real user
+--    gets none on purpose, so they can create theirs on /app/microsite. Name, photo, headline, bio, company,
+--    website and location come from the profiles above and the ideas shown are each founder's published,
+--    public ideas, so nothing here repeats confidential pitch details. Safe to re-run; a demo user that does
+--    not exist yet is skipped. The LinkedIn addresses are made-up placeholders.
+INSERT INTO public.entrepreneur_microsites (
+  user_id, slug, is_published, skills, experience, education, achievements,
+  company_role, company_industry, company_description, linkedin_url
+)
+SELECT m.user_id, m.slug, m.is_published, m.skills, m.experience, m.education, m.achievements,
+       m.company_role, m.company_industry, m.company_description, m.linkedin_url
+FROM (VALUES
+  -- Amara Okafor: nurse turned founder (published)
+  ('d0000000-0000-4000-8000-000000000001'::uuid, 'amara-okafor', true,
+   ARRAY['Product management', 'Digital health', 'Clinical workflows', 'Field research', 'Mobile apps', 'Fundraising']::text[],
+   '[
+     {"role": "Founder & CEO", "organization": "Lumora Health", "start_year": "2023", "end_year": "",
+      "description": "Building a triage assistant that helps front-line staff in rural clinics decide who needs a doctor first. Piloted in 6 clinics."},
+     {"role": "Product Lead", "organization": "Harbour Health Network", "start_year": "2020", "end_year": "2023",
+      "description": "Led the redesign of a patient intake app used by nurses across 40 clinics."},
+     {"role": "Registered Nurse", "organization": "St. Clement Community Hospital", "start_year": "2014", "end_year": "2020",
+      "description": "Six years of emergency and outpatient nursing before moving into product work."}
+   ]'::jsonb,
+   '[
+     {"school": "Lagos College of Health Sciences", "degree": "BSc", "field": "Nursing Science", "start_year": "2010", "end_year": "2014"},
+     {"school": "Open Product Institute", "degree": "Certificate", "field": "Product Management", "start_year": "2019", "end_year": "2019"}
+   ]'::jsonb,
+   '[
+     {"title": "Cut waiting times by 38%", "description": "Across six pilot clinics, average waiting time for urgent cases fell by 38%."},
+     {"title": "Finalist, Lagos Health Innovation Challenge 2025", "description": "One of the top 10 teams out of 240 applicants."}
+   ]'::jsonb,
+   'Founder & CEO', 'Digital health',
+   'Lumora Health builds lightweight mobile tools for clinics that run with one nurse and no triage protocol. Our symptom check guides staff step by step and flags the patients who need a doctor first, even when the network is down.',
+   'https://www.linkedin.com/in/demo-amara-okafor'),
+
+  -- Daniel Reyes: serial founder (published)
+  ('d0000000-0000-4000-8000-000000000002'::uuid, 'daniel-reyes', true,
+   ARRAY['Fintech', 'Consumer products', 'Growth', 'Pricing', 'Subscription billing', 'Fundraising', 'Team building']::text[],
+   '[
+     {"role": "Founder & CEO", "organization": "LedgerLeaf", "start_year": "2022", "end_year": "",
+      "description": "Automated bookkeeping for freelancers and one-person studios: bank sync, categorisation, invoice reminders and quarterly tax summaries."},
+     {"role": "Co-founder & CPO", "organization": "Penny Path", "start_year": "2018", "end_year": "2021",
+      "description": "Co-founded a savings app and led product until its acquisition in 2021."},
+     {"role": "Senior Product Manager", "organization": "Lone Star Payments", "start_year": "2014", "end_year": "2018",
+      "description": "Owned card-issuing products for small businesses."}
+   ]'::jsonb,
+   '[
+     {"school": "Southern Plains University", "degree": "BBA", "field": "Finance", "start_year": "2010", "end_year": "2014"}
+   ]'::jsonb,
+   '[
+     {"title": "One exit", "description": "Penny Path was acquired in 2021."},
+     {"title": "2,300 paying customers", "description": "LedgerLeaf serves 2,300 paying freelancers with $38K in monthly recurring revenue."}
+   ]'::jsonb,
+   'Founder & CEO', 'Fintech',
+   'LedgerLeaf connects to your bank, categorises every transaction, chases unpaid invoices and prepares your tax summary each quarter, so freelancers can skip the spreadsheets and the accountant for the basics.',
+   'https://www.linkedin.com/in/demo-daniel-reyes'),
+
+  -- Sana Malik: climate engineer and marketplace builder (published, two ideas)
+  ('d0000000-0000-4000-8000-000000000003'::uuid, 'sana-malik', true,
+   ARRAY['Power systems', 'Solar operations', 'Machine learning', 'Predictive maintenance', 'Marketplaces', 'Python', 'Grant writing']::text[],
+   '[
+     {"role": "Founder", "organization": "GridSage", "start_year": "2024", "end_year": "",
+      "description": "Predictive maintenance software that reads the data solar operators already collect and flags faults before they cause downtime."},
+     {"role": "Co-founder", "organization": "CraftCircle", "start_year": "2025", "end_year": "",
+      "description": "A marketplace where every artisan is verified in person. Live with 45 makers in two cities."},
+     {"role": "Energy Systems Engineer", "organization": "Indus Solar Partners", "start_year": "2017", "end_year": "2024",
+      "description": "Monitored a portfolio of solar plants and led the data team behind early fault detection."}
+   ]'::jsonb,
+   '[
+     {"school": "Lahore Institute of Engineering", "degree": "BSc", "field": "Electrical Engineering", "start_year": "2013", "end_year": "2017"},
+     {"school": "Northern Technical University", "degree": "MSc", "field": "Renewable Energy Systems", "start_year": "2019", "end_year": "2021"}
+   ]'::jsonb,
+   '[
+     {"title": "Validated on 14 months of real data", "description": "The GridSage prototype was tested against 14 months of data from a 20 MW solar farm."},
+     {"title": "45 verified makers", "description": "CraftCircle launched with 45 artisans verified in person across two cities."}
+   ]'::jsonb,
+   'Founder', 'Climate technology',
+   'GridSage helps solar farm operators recover output they currently lose to failing panels and inverters. We are preparing a three-site paid pilot.',
+   'https://www.linkedin.com/in/demo-sana-malik'),
+
+  -- Lukas Brandt: page still a draft (NOT published), no LinkedIn link
+  ('d0000000-0000-4000-8000-000000000004'::uuid, 'lukas-brandt', false,
+   ARRAY['Distributed systems', 'Data infrastructure', 'B2B SaaS', 'Revenue analytics', 'Technical leadership']::text[],
+   '[
+     {"role": "Founder & CEO", "organization": "StackPulse", "start_year": "2021", "end_year": "",
+      "description": "Product analytics for B2B SaaS revenue teams, with account-level expansion and churn signals pushed into the CRM."},
+     {"role": "Staff Engineer", "organization": "Nimbus Cloud", "start_year": "2014", "end_year": "2021",
+      "description": "Built the event pipeline behind the analytics products and mentored a team of eight engineers."}
+   ]'::jsonb,
+   '[
+     {"school": "Rhine-Main Institute of Technology", "degree": "MSc", "field": "Computer Science", "start_year": "2008", "end_year": "2013"}
+   ]'::jsonb,
+   '[
+     {"title": "$1.9M ARR", "description": "StackPulse has 140 customers and net revenue retention of 118%."}
+   ]'::jsonb,
+   'Founder & CEO', 'SaaS',
+   'StackPulse tells revenue teams which accounts are about to expand, stall or churn, instead of only reporting what users clicked.',
+   NULL)
+) AS m(user_id, slug, is_published, skills, experience, education, achievements, company_role, company_industry, company_description, linkedin_url)
+JOIN auth.users u ON u.id = m.user_id
+ON CONFLICT DO NOTHING;
+
+-- 10. Idea views for the first real user's SkillSwap idea, so Founder analytics (views per day) has a chart to draw.
+--     The nine demo users each "view" it on some of the last 14 days, with more views on recent days. The idea is
+--     moved back to 15 days ago when it is newer, so its views never predate it, and its view counter is raised to
+--     match. Safe to re-run: one view per person per idea per day.
+DO $do$
+DECLARE
+  _idea constant uuid := 'a0000000-0000-4000-8000-000000000012';
+  _total integer;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.ideas WHERE id = _idea) THEN
+    RAISE NOTICE 'No SkillSwap sample idea yet - skipping idea views. Sign in once, then re-run this script.';
+    RETURN;
+  END IF;
+
+  INSERT INTO public.idea_views (idea_id, viewer_id, viewed_on, created_at)
+  SELECT _idea, v.id, dd.viewed_on, LEAST(now(), dd.viewed_on::timestamp AT TIME ZONE 'utc' + interval '8 hours' + v.n * interval '41 minutes')
+  FROM (
+    SELECT u.id, row_number() OVER (ORDER BY u.id) AS n
+    FROM auth.users u WHERE u.email LIKE '%@demo.pitchbridge.test'
+  ) v
+  CROSS JOIN (
+    SELECT g.ago, (now() AT TIME ZONE 'utc')::date - g.ago AS viewed_on FROM generate_series(0, 13) AS g(ago)
+  ) dd
+  WHERE ((dd.ago * 3 + v.n * 5) % 9) < 2 + (14 - dd.ago) / 3
+  ON CONFLICT DO NOTHING;
+
+  SELECT count(*) INTO _total FROM public.idea_views WHERE idea_id = _idea;
+  UPDATE public.ideas
+     SET views_count = GREATEST(views_count, _total),
+         created_at = LEAST(created_at, now() - interval '15 days')
+   WHERE id = _idea;
+END
+$do$;
+
+-- 11. A believable version history for SkillSwap's protected pitch. The database already recorded version 1 (idea
+--     created) and version 2 (detailed pitch added) when this script inserted them, both stamped "now". This revises
+--     the financial estimates so a version 3 exists with a small, readable difference, and spreads the three
+--     versions over the idea's life (14, 12 and 4 days ago) so the history and the "what changed" comparison look
+--     real. Skipped when a version 3 already exists, so a pitch the founder has edited since is never touched.
+DO $do$
+DECLARE _idea constant uuid := 'a0000000-0000-4000-8000-000000000012';
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.idea_pitch_details WHERE idea_id = _idea) THEN
+    RAISE NOTICE 'No SkillSwap pitch details yet - skipping pitch version history.';
+    RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.pitch_versions WHERE idea_id = _idea AND version >= 3) THEN
+    RAISE NOTICE 'SkillSwap already has a longer version history.';
+    RETURN;
+  END IF;
+
+  UPDATE public.idea_pitch_details
+     SET financial_estimates = 'Year 1: 6,000 active users, 4% paying, revenue USD 14,400. Year 2: 40,000 users, 5% paying, 8 campus licences, revenue USD 200,000. Break-even in month 15 once the first two campus licences are signed in the pilot. Funding is used for engineering (50%), campus launches (35%) and legal and operations (15%).'
+   WHERE idea_id = _idea;
+
+  UPDATE public.pitch_versions SET created_at = now() - interval '14 days' WHERE idea_id = _idea AND version = 1;
+  UPDATE public.pitch_versions SET created_at = now() - interval '12 days' WHERE idea_id = _idea AND version = 2;
+  UPDATE public.pitch_versions SET created_at = now() - interval '4 days'  WHERE idea_id = _idea AND version = 3;
+END
+$do$;

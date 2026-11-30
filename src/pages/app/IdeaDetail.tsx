@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
@@ -11,7 +11,13 @@ import { SendProposalDialog } from "@/components/SendProposalDialog";
 import { PitchAccessCard } from "@/components/pitch/PitchAccessCard";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { displayName, initialsOf } from "@/lib/messages";
-import { Heart, MessageSquare, Send, ArrowLeft } from "lucide-react";
+import { micrositePath } from "@/lib/microsite";
+import { CompanyPageLink, companyPath, findCompanyPage, loadCompanyPageLinks } from "@/lib/companyMicrosite";
+import { companyStageLabel, PresenterForm, presenterTypeOf, rowToPresenter } from "@/lib/presenter";
+import { PresenterBadge } from "@/components/pitch/PresenterBadge";
+import { CompanyLogo, PresenterProfile } from "@/components/pitch/PresenterProfile";
+import { canViewHistory } from "@/lib/contributions";
+import { Heart, MessageSquare, Send, ArrowLeft, Globe, Building2, History } from "lucide-react";
 import { toast } from "sonner";
 
 const IdeaDetail = () => {
@@ -22,20 +28,43 @@ const IdeaDetail = () => {
   const [profile, setProfile] = useState<any>(null);
   const [isFav, setIsFav] = useState(false);
   const [proposalOpen, setProposalOpen] = useState(false);
+  // Address of the founder's public microsite; stays null when they have none or have not published it.
+  const [micrositeSlug, setMicrositeSlug] = useState<string | null>(null);
+  // Who presents the idea: the individual's background or the company's details. Null until loaded or when none was added.
+  const [presenter, setPresenter] = useState<PresenterForm | null>(null);
+  // For a company pitch: the company's own page. Visitors only ever get a published one; the founder also
+  // gets a hidden one, so they can be pointed to where it is managed.
+  const [companyPage, setCompanyPage] = useState<CompanyPageLink | null>(null);
+  // The contribution history is open to the founder and to people with a fully signed agreement on this idea.
+  const [canSeeHistory, setCanSeeHistory] = useState(false);
 
   useEffect(() => {
     (async () => {
       const { data } = await supabase.from("ideas").select("*").eq("id", id!).maybeSingle();
       setIdea(data);
       if (data) {
-        const [{ data: p }, { data: f }] = await Promise.all([
+        const [{ data: p }, { data: f }, { data: m }, { data: pr }, companyPages] = await Promise.all([
           supabase.from("profiles").select("*").eq("id", data.user_id).maybeSingle(),
           user ? supabase.from("favorites").select("id").eq("idea_id", id!).eq("user_id", user.id).maybeSingle() : Promise.resolve({ data: null } as any),
+          // Published only, even for the founder looking at their own idea: an unpublished page is not public.
+          supabase.from("entrepreneur_microsites").select("slug").eq("user_id", data.user_id).eq("is_published", true).maybeSingle(),
+          supabase.from("idea_presenters").select("*").eq("idea_id", data.id).maybeSingle(),
+          presenterTypeOf(data.presenter_type) === "company" ? loadCompanyPageLinks(data.user_id, false) : Promise.resolve([]),
         ]);
-        setProfile(p); setIsFav(!!f);
+        setProfile(p); setIsFav(!!f); setMicrositeSlug(m?.slug ?? null); setPresenter(pr ? rowToPresenter(pr) : null);
+        setCompanyPage(findCompanyPage(companyPages, pr?.company_name));
       }
     })();
   }, [id, user]);
+
+  const ownerId = idea?.user_id as string | undefined;
+  useEffect(() => {
+    let cancel = false;
+    if (!id || !user || !ownerId) { setCanSeeHistory(false); return; }
+    if (ownerId === user.id) { setCanSeeHistory(true); return; }
+    canViewHistory(id).then(ok => { if (!cancel) setCanSeeHistory(ok); });
+    return () => { cancel = true; };
+  }, [id, user, ownerId]);
 
   // Counts as a view in the founder's analytics. The database keeps it to one per viewer per day
   // and ignores the founder's own visits, so this is safe to call every time the page opens.
@@ -73,6 +102,8 @@ const IdeaDetail = () => {
 
   if (!idea) return <AppShell title="Idea"><div className="p-8 text-muted-foreground">Loading…</div></AppShell>;
   const pct = idea.funding_target ? Math.min(100, (Number(idea.funding_raised) / Number(idea.funding_target)) * 100) : 0;
+  const isCompany = presenterTypeOf(idea.presenter_type) === "company";
+  const companyName = presenter?.company_name || "";
 
   return (
     <AppShell title={idea.title}>
@@ -87,13 +118,19 @@ const IdeaDetail = () => {
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap gap-2 mb-3">
+                  <PresenterBadge type={idea.presenter_type} companyName={companyName} />
                   <Badge>{idea.category}</Badge>
                   <Badge variant="outline">{idea.stage?.replace("_"," ")}</Badge>
                 </div>
                 <h1 className="font-display text-3xl md:text-4xl font-bold">{idea.title}</h1>
                 {idea.tagline && <p className="mt-2 text-lg text-muted-foreground">{idea.tagline}</p>}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {canSeeHistory && (
+                  <Button asChild variant="outline">
+                    <Link to={`/app/ideas/${idea.id}/history`}><History className="h-4 w-4 mr-1" /> Contribution history</Link>
+                  </Button>
+                )}
                 <Button variant="outline" onClick={toggleFav}><Heart className={`h-4 w-4 mr-1 ${isFav ? "fill-destructive text-destructive" : ""}`} /> {isFav ? "Saved" : "Save"}</Button>
                 {role === "investor" && user?.id !== idea.user_id && (
                   <Button className="bg-gradient-primary" onClick={sendProposal}><Send className="h-4 w-4 mr-1" /> Send proposal</Button>
@@ -103,14 +140,17 @@ const IdeaDetail = () => {
           </div>
         </Card>
 
-        <div className="grid md:grid-cols-3 gap-6">
-          <Card className="glass-card p-6 md:col-span-2">
-            <h3 className="font-display font-semibold text-lg">About this venture</h3>
-            <p className="mt-3 whitespace-pre-line text-sm text-muted-foreground leading-relaxed">{idea.description ?? "No description provided yet."}</p>
-            {idea.video_url && (
-              <a href={idea.video_url} target="_blank" rel="noopener" className="inline-block mt-6 text-primary text-sm hover:underline">▶ Watch pitch video</a>
-            )}
-          </Card>
+        <div className="grid md:grid-cols-3 gap-6 items-start">
+          <div className="md:col-span-2 space-y-6 min-w-0">
+            <Card className="glass-card p-6">
+              <h3 className="font-display font-semibold text-lg">About this venture</h3>
+              <p className="mt-3 whitespace-pre-line text-sm text-muted-foreground leading-relaxed">{idea.description ?? "No description provided yet."}</p>
+              {idea.video_url && (
+                <a href={idea.video_url} target="_blank" rel="noopener" className="inline-block mt-6 text-primary text-sm hover:underline">▶ Watch pitch video</a>
+              )}
+            </Card>
+            <PresenterProfile type={idea.presenter_type} presenter={presenter} profile={profile} ideaStage={idea.stage} />
+          </div>
           <div className="space-y-4">
             <Card className="glass-card p-6">
               <div className="text-xs text-muted-foreground">Funding goal</div>
@@ -119,8 +159,35 @@ const IdeaDetail = () => {
               <div className="text-xs text-muted-foreground mt-2">${Number(idea.funding_raised).toLocaleString()} raised · {pct.toFixed(0)}%</div>
               {idea.equity_offered && <div className="mt-3 text-sm">Equity offered: <span className="font-semibold">{idea.equity_offered}%</span></div>}
             </Card>
+            {isCompany && (
+              <Card className="glass-card p-6">
+                <div className="text-xs text-muted-foreground mb-3">Company</div>
+                <div className="flex items-center gap-3">
+                  <CompanyLogo name={companyName || "Company"} url={presenter?.company_logo_url} className="h-11 w-11" />
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{companyName || "Company details not added yet"}</div>
+                    {(presenter?.company_industry || presenter?.company_stage) && (
+                      <div className="text-xs text-muted-foreground">
+                        {[presenter?.company_industry, companyStageLabel(presenter?.company_stage)].filter(Boolean).join(" · ")}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {companyPage?.is_published ? (
+                  <Button asChild variant="outline" className="w-full mt-4" size="sm">
+                    <Link to={companyPath(companyPage.slug)}><Building2 className="h-3.5 w-3.5 mr-1" /> View company page</Link>
+                  </Button>
+                ) : user?.id === idea.user_id && companyName ? (
+                  <Button asChild variant="outline" className="w-full mt-4" size="sm">
+                    <Link to="/app/microsite?tab=companies">
+                      <Building2 className="h-3.5 w-3.5 mr-1" /> {companyPage ? "Company page is hidden: manage it" : "Set up the company page"}
+                    </Link>
+                  </Button>
+                ) : null}
+              </Card>
+            )}
             <Card className="glass-card p-6">
-              <div className="text-xs text-muted-foreground mb-3">Founder</div>
+              <div className="text-xs text-muted-foreground mb-3">{isCompany ? "Presented on behalf of the company by" : "Founder"}</div>
               <div className="flex items-center gap-3">
                 <Avatar className="h-11 w-11 flex-shrink-0">
                   {profile?.avatar_url && <AvatarImage src={profile.avatar_url} alt={profile.full_name ?? "Founder"} />}
@@ -131,8 +198,17 @@ const IdeaDetail = () => {
                   {profile?.headline && <div className="text-xs text-muted-foreground">{profile.headline}</div>}
                 </div>
               </div>
-              {user?.id !== idea.user_id && (
-                <Button variant="outline" className="w-full mt-4" size="sm" onClick={messageFounder}><MessageSquare className="h-3.5 w-3.5 mr-1" /> Message</Button>
+              {(user?.id !== idea.user_id || micrositeSlug) && (
+                <div className="mt-4 space-y-2">
+                  {user?.id !== idea.user_id && (
+                    <Button variant="outline" className="w-full" size="sm" onClick={messageFounder}><MessageSquare className="h-3.5 w-3.5 mr-1" /> Message</Button>
+                  )}
+                  {micrositeSlug && (
+                    <Button asChild variant="outline" className="w-full" size="sm">
+                      <Link to={micrositePath(micrositeSlug)}><Globe className="h-3.5 w-3.5 mr-1" /> View microsite</Link>
+                    </Button>
+                  )}
+                </div>
               )}
             </Card>
           </div>

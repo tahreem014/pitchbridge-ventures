@@ -2,8 +2,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { buildAgreementPdf, pdfFileName } from "@/lib/agreementPdf";
-import { DISCLAIMER, TEMPLATE_VERSION, buildClauses } from "@/lib/agreementText";
-import { HASH, draftAgreement, makeAgreement } from "./agreementFixtures";
+import { DISCLAIMER, ESIGN_NOTICE, TEMPLATE_V1, TEMPLATE_V2, TEMPLATE_V3, TEMPLATE_VERSION, buildClauses } from "@/lib/agreementText";
+import { HASH, draftAgreement, fullySignedAgreement, makeAgreement, partiallySignedAgreement, pendingAgreement } from "./agreementFixtures";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
 
@@ -157,6 +157,88 @@ describe("agreement PDF", () => {
   });
 });
 
+describe("agreement PDF: electronic signatures (template v2)", () => {
+  it("shows both signers' typed names, verified emails, consent and times", async () => {
+    const text = await allText(await buildAgreementPdf(fullySignedAgreement(), NOW));
+    expect(text).toContain("FULLY SIGNED. Both parties signed version 3 electronically. The last signature was given on 2026-10-26 10:00 UTC.");
+    expect(text).toContain("Signatures");
+    expect(text).toContain("Priya Nair");
+    expect(text).toContain("Tahrem Ahmed Khan");                                   // the name the founder typed, not their profile name
+    expect(text).toContain("Verified by one-time code 2026-10-26 09:58 UTC");      // investor
+    expect(text).toContain("Verified by one-time code 2026-10-26 08:58 UTC");      // founder
+    expect(text).toContain("Signed 2026-10-26 10:00 UTC");
+    expect(text).toContain("Signed 2026-10-26 09:00 UTC");
+    expect(text.match(/Agreed to sign electronically/g)).toHaveLength(2);
+    expect(text).toContain("They are not certificate-based digital signatures.");
+    expect(text).toContain("Status Fully signed");
+    expect(text).not.toContain("Confirmations");
+  });
+
+  it("uses the electronic wording, and says what happens once both have signed", () => {
+    const clauses = buildClauses(fullySignedAgreement());
+    expect(clauses.map(c => c.heading).slice(-2)).toEqual(["Governing law", "Signing this agreement electronically"]);
+    const last = clauses.at(-1)!.paragraphs;
+    expect(last[0]).toMatch(/types their full legal name.*one-time code sent to the email address registered/);
+    expect(last[2]).toMatch(/final and cannot be changed.*new version that both parties read and sign again/);
+    expect(last.at(-1)).toBe(`Fingerprint of this version: ${HASH}`);
+    expect(clauses.find(c => c.heading === "Term and ending the agreement")!.paragraphs[0]).toContain("starts when both parties have signed it");
+    expect(ESIGN_NOTICE).toMatch(/not certificate-based digital signatures/);
+  });
+
+  it("marks a half-signed agreement as a draft, with who has signed and who has not", async () => {
+    const pages = await pageTexts(await buildAgreementPdf(partiallySignedAgreement(), NOW));
+    const text = pages.join(" ");
+    expect(text).toContain("DRAFT. Version 2 has not been signed by both parties and is not in effect.");
+    expect(text).toContain("Status Partially signed");
+    expect(text).toContain("Not yet signed for version 2");
+    pages.forEach(page => expect(page).toMatch(/DRAFT/));
+  });
+
+  it("shows Pending signatures before anyone has signed", async () => {
+    expect(await allText(await buildAgreementPdf(pendingAgreement(), NOW))).toContain("Status Pending signatures");
+  });
+
+  it("marks a rejected agreement, with who rejected it and why, on every page", async () => {
+    const rejected = fullySignedAgreement({ status: "rejected", executedAt: null, rejectedBy: makeAgreement().founder.id, rejectionReason: "Equity too low" });
+    const pages = await pageTexts(await buildAgreementPdf(rejected, NOW));
+    const text = pages.join(" ");
+    expect(text).toContain('REJECTED. Tahrem Khan rejected this agreement: "Equity too low". It is not in effect.');
+    expect(text).toContain("Status Rejected");
+    pages.forEach(page => expect(page).toMatch(/REJECTED/));
+  });
+
+  it("marks an expired agreement", async () => {
+    const text = await allText(await buildAgreementPdf(pendingAgreement({ status: "expired" }), NOW));
+    expect(text).toContain("EXPIRED. The agreement was not signed by both parties in time and is not in effect.");
+    expect(text).toContain("Status Expired");
+  });
+
+  it("shows a name the PDF font cannot draw as question marks rather than failing", async () => {
+    const a = fullySignedAgreement();
+    a.confirmations[1] = { ...a.confirmations[1], signatureName: "علی Khan" };
+    expect(await allText(await buildAgreementPdf(a, NOW))).toContain("?? Khan");
+  });
+
+  it("gives the same file every time for the same agreement and time, so a stored copy can be re-checked", async () => {
+    const a = await buildAgreementPdf(fullySignedAgreement(), NOW);
+    const b = await buildAgreementPdf(fullySignedAgreement(), NOW);
+    expect(Buffer.from(a).equals(Buffer.from(b))).toBe(true);
+    const c = await buildAgreementPdf(fullySignedAgreement({ version: 4 }), NOW);
+    expect(Buffer.from(a).equals(Buffer.from(c))).toBe(false);
+  });
+
+  it("keeps an old-template agreement exactly as it always read, even though the new template exists", async () => {
+    const legacy = makeAgreement();
+    expect(legacy.templateVersion).toBe(TEMPLATE_V1);
+    const text = await allText(await buildAgreementPdf(legacy, NOW));
+    expect(text).toContain("Confirming this agreement");
+    expect(text).toContain("confirms this agreement by pressing Confirm on PitchBridge");
+    expect(text).toContain("This agreement starts when both parties have confirmed it on PitchBridge");
+    expect(text).not.toContain("Signing this agreement electronically");
+    expect(text).not.toContain("certificate-based");
+  });
+});
+
 describe("agreement wording", () => {
   it("numbers nothing itself and always ends with how the agreement is confirmed", () => {
     const clauses = buildClauses(makeAgreement());
@@ -166,7 +248,8 @@ describe("agreement wording", () => {
     ]);
     expect(clauses[2].table?.foot).toEqual(["", "Total", "$40,000.00", ""]);
     expect(clauses.at(-1)?.paragraphs.at(-1)).toBe(`Fingerprint of this version: ${HASH}`);
-    expect(TEMPLATE_VERSION).toBe("agreement-template-v1");
+    expect(TEMPLATE_VERSION).toBe(TEMPLATE_V3);   // what every new agreement uses (role-based); the fixture above is an old (v1) one
+    expect(TEMPLATE_V2).not.toBe(TEMPLATE_V3);
     expect(DISCLAIMER).toMatch(/not been reviewed by a lawyer/);
   });
 

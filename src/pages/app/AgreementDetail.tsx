@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Check, Download, FilePenLine, Loader2, MessageSquare, XCircle } from "lucide-react";
+import { ArrowLeft, Ban, CheckCircle2, Download, FilePenLine, FileSignature, History, Loader2, MessageSquare, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { AgreementDocument } from "@/components/agreements/AgreementDocument";
 import { StatusBadge, TypeBadge } from "@/components/agreements/AgreementBits";
 import { AgreementTermsForm } from "@/components/agreements/AgreementTermsForm";
-import { ConfirmAgreementDialog } from "@/components/agreements/ConfirmAgreementDialog";
+import { RejectAgreementDialog } from "@/components/agreements/RejectAgreementDialog";
+import { SignAgreementDialog } from "@/components/agreements/SignAgreementDialog";
+import { SignedPdfCard } from "@/components/agreements/SignedPdfCard";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -19,9 +21,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  AgreementItem, EventItem, TermsForm, cancelAgreement, confirmAgreement, confirmedNow, counterpartOf, describeEvent, fetchAgreement, firstName,
-  formFromAgreement, myParty, nextStep, saveTerms, summaryLine, turnOf, validateTerms,
+  AgreementItem, EventItem, PARTICIPATION_LABELS, TermsForm, cancelAgreement, confirmedNow, counterpartOf, describeEvent, documentTitle, expireOverdueAgreements,
+  fetchAgreement, firstName, formFromAgreement, headline, isElectronicTemplate, isInvestmentType, isOpenForSigning, myParty, nextStep, rejectAgreement, roleWord,
+  saveTerms, signByLabel, summaryLine, turnOf, validateTerms,
 } from "@/lib/agreements";
+import { ParticipationBadge } from "@/components/proposals/ParticipationBadge";
 import { initialsOf } from "@/lib/messages";
 import { formatWhen, shortHash } from "@/lib/pitchAccess";
 import { formatMoney } from "@/lib/portfolio";
@@ -59,14 +63,15 @@ const AgreementDetail = () => {
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [confirming, setConfirming] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
 
   const load = useCallback(async (initial: boolean) => {
     if (!id || !userId) return;
-    if (initial) { setLoading(true); setError(null); }
+    if (initial) { setLoading(true); setError(null); await expireOverdueAgreements(); } // an overdue agreement is closed as soon as anyone looks
     try {
       const found = await fetchAgreement(id);
       if (!found) { setMissing(true); setAgreement(null); } else { setMissing(false); setAgreement(found.agreement); setEvents(found.events); }
@@ -79,7 +84,7 @@ const AgreementDetail = () => {
 
   useEffect(() => { load(true); }, [load]);
 
-  // Live: the other person confirming or editing shows up straight away.
+  // Live: the other person signing, rejecting or editing shows up straight away.
   useEffect(() => {
     if (!id || !userId) return;
     const channel = supabase
@@ -127,9 +132,16 @@ const AgreementDetail = () => {
   const turn = turnOf(a, userId);
   const isDraft = a.status === "draft";
   const todo = isDraft ? validateTerms(formFromAgreement(a), a.amount, true) : [];
-  const canConfirm = isDraft && turn === "you" && todo.length === 0;
-  const myConfirmation = confirmed[me];
+  const openForSigning = isOpenForSigning(a);
+  const canSign = isDraft && turn === "you" && todo.length === 0 && openForSigning;
+  const mySignature = confirmed[me];
+  const electronic = isElectronicTemplate(a.templateVersion);
+  const signBy = signByLabel(a);
   const nameOf = (actorId: string | null) => (actorId === userId ? "You" : actorId === a.investor.id ? a.investor.name : actorId === a.founder.id ? a.founder.name : "Someone");
+  // The participant's role in words: "investor", "co-founder", "equity holder" or "contractor".
+  const participant = roleWord(a.type);
+  const roleOf = (key: "investor" | "entrepreneur") => (key === "investor" ? participant : "founder");
+  const money = a.amount != null;
 
   const onSave = async (form: TermsForm) => {
     setSaving(true);
@@ -145,18 +157,26 @@ const AgreementDetail = () => {
     await load(false);
   };
 
-  const onConfirm = async () => {
+  const onSigned = async (result: "draft" | "executed") => {
+    setSigning(false);
+    toast.success(result === "executed"
+      ? money ? `Agreement fully signed. ${formatMoney(a.amount ?? 0)} now counts as raised.` : "Agreement fully signed. The participation is now active."
+      : `Signed. Waiting for ${firstName(other.name)} to sign.`);
+    await load(false); // always show the true state
+  };
+
+  const onReject = async (reason: string) => {
     setBusy(true);
     try {
-      const result = await confirmAgreement(a.id, a.version);
-      setConfirming(false);
-      toast.success(result === "executed" ? `Agreement signed. ${formatMoney(a.amount)} now counts as raised.` : `Confirmed. Waiting for ${firstName(other.name)}.`);
+      await rejectAgreement(a.id, reason);
+      setRejecting(false);
+      toast.success("Agreement rejected");
     } catch (e) {
-      setConfirming(false);
+      setRejecting(false);
       toast.error((e as Error).message);
     }
     setBusy(false);
-    await load(false); // always show the true state, for example if the other person changed the terms first
+    await load(false);
   };
 
   const onCancel = async () => {
@@ -187,10 +207,13 @@ const AgreementDetail = () => {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0">
               <h2 className="font-display text-2xl font-bold">{a.ideaTitle ?? "An idea that is no longer available"}</h2>
+              <div className="mt-1 text-sm font-medium text-muted-foreground" data-testid="document-title">{documentTitle(a)}</div>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                <StatusBadge status={a.status} />
-                <TypeBadge type={a.type} />
+                <StatusBadge agreement={a} />
+                <ParticipationBadge type={a.participationType} />
+                {isInvestmentType(a.type) && <TypeBadge type={a.type} />}
                 <span className="text-muted-foreground">Version {a.version}</span>
+                {signBy && openForSigning && <span className="text-muted-foreground" data-testid="sign-by">Sign by {signBy}</span>}
               </div>
               <div className="mt-4 flex items-center gap-3">
                 <Avatar className="h-10 w-10">
@@ -199,21 +222,27 @@ const AgreementDetail = () => {
                 </Avatar>
                 <div className="text-sm">
                   <div className="font-medium">{other.name}</div>
-                  <div className="text-xs text-muted-foreground">You are the {me === "investor" ? "investor" : "founder"}; they are the {me === "investor" ? "founder" : "investor"}</div>
+                  <div className="text-xs text-muted-foreground">You are the {roleOf(me)}; they are the {roleOf(me === "investor" ? "entrepreneur" : "investor")}</div>
                 </div>
               </div>
             </div>
             <div className="sm:text-right">
-              <div className="font-display text-3xl font-bold">{formatMoney(a.amount)}</div>
+              <div className="font-display text-3xl font-bold">{headline(a)}</div>
               <div className="text-sm text-muted-foreground">{summaryLine(a)}</div>
             </div>
           </div>
 
           <div className="mt-5 rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm" data-testid="next-step">{nextStep(a, userId)}</div>
 
+          {isDraft && !openForSigning && electronic && (
+            <div className="mt-3 rounded-xl border border-orange-500/40 bg-orange-500/5 px-4 py-3 text-sm" data-testid="overdue">
+              The time to sign this agreement has passed. It will be closed as expired, and {money ? "the money will not count" : "the participation will not start"}.
+            </div>
+          )}
+
           {isDraft && turn === "you" && todo.length > 0 && (
             <div className="mt-3 rounded-xl border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm">
-              <p className="font-medium">Before you can confirm:</p>
+              <p className="font-medium">Before you can sign:</p>
               <ul className="mt-1 list-disc space-y-0.5 pl-5 text-muted-foreground">{todo.map(p => <li key={p}>{p}</li>)}</ul>
             </div>
           )}
@@ -221,30 +250,45 @@ const AgreementDetail = () => {
           <div className="mt-4 flex flex-wrap items-center gap-2">
             {isDraft && (
               <>
-                <Button className="bg-gradient-primary" disabled={!canConfirm || busy} onClick={() => setConfirming(true)}>
-                  <Check className="mr-1.5 h-4 w-4" /> {myConfirmation ? `You confirmed version ${a.version}` : `Confirm version ${a.version}`}
+                <Button className="bg-gradient-primary" disabled={!canSign || busy} onClick={() => setSigning(true)}>
+                  <FileSignature className="mr-1.5 h-4 w-4" /> {mySignature ? `You signed version ${a.version}` : `Review and sign version ${a.version}`}
                 </Button>
                 <Button variant="outline" disabled={editing || busy} onClick={() => setEditing(true)}>
-                  <FilePenLine className="mr-1.5 h-4 w-4" /> Edit terms
+                  <FilePenLine className="mr-1.5 h-4 w-4" /> {electronic ? "Edit terms" : "Edit terms and update"}
                 </Button>
+                {turn === "you" && (
+                  <Button variant="outline" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setRejecting(true)}>
+                    <Ban className="mr-1.5 h-4 w-4" /> Reject
+                  </Button>
+                )}
                 <Button variant="ghost" className="text-destructive hover:text-destructive" disabled={busy} onClick={() => setCancelling(true)}>
                   <XCircle className="mr-1.5 h-4 w-4" /> Cancel agreement
                 </Button>
               </>
             )}
-            <Button variant="outline" disabled={pdfBusy} onClick={onPdf} className="sm:ml-auto">
-              {pdfBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />} Download PDF
-            </Button>
-            <Link to={`/app/messages?with=${other.id}`}>
+            {!(a.status === "executed" && a.finalPdf) && (
+              <Button variant="outline" disabled={pdfBusy} onClick={onPdf} className="sm:ml-auto">
+                {pdfBusy ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" /> : <Download className="mr-1.5 h-4 w-4" />} Download PDF
+              </Button>
+            )}
+            <Link to={`/app/messages?with=${other.id}`} className={a.status === "executed" && a.finalPdf ? "sm:ml-auto" : undefined}>
               <Button variant="outline"><MessageSquare className="mr-1.5 h-4 w-4" /> Message {firstName(other.name)}</Button>
             </Link>
+            {/* A fully signed agreement makes both parties part of the idea's contribution history. */}
+            {a.status === "executed" && (
+              <Link to={`/app/ideas/${a.ideaId}/history`}>
+                <Button variant="outline"><History className="mr-1.5 h-4 w-4" /> Contribution history</Button>
+              </Link>
+            )}
           </div>
         </Card>
+
+        {a.status === "executed" && <SignedPdfCard agreement={a} onMade={() => load(false)} />}
 
         <Tabs defaultValue="agreement">
           <TabsList>
             <TabsTrigger value="agreement">Agreement</TabsTrigger>
-            <TabsTrigger value="confirmations">Confirmations</TabsTrigger>
+            <TabsTrigger value="confirmations">Signatures</TabsTrigger>
             <TabsTrigger value="history">History <span className="ml-1.5 text-xs text-muted-foreground">{events.length}</span></TabsTrigger>
           </TabsList>
 
@@ -254,7 +298,7 @@ const AgreementDetail = () => {
                 <div className="space-y-4">
                   <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-sm">
                     {confirmed.investor || confirmed.entrepreneur
-                      ? `${confirmed.investor && confirmed.entrepreneur ? "Both of you have" : `${firstName(confirmed.investor ? a.investor.name : a.founder.name)} has`} confirmed version ${a.version}. Saving a change makes version ${a.version + 1}, and everyone will need to confirm again.`
+                      ? `${confirmed.investor && confirmed.entrepreneur ? "Both of you have" : `${firstName(confirmed.investor ? a.investor.name : a.founder.name)} has`} signed version ${a.version}. Saving a change makes version ${a.version + 1}, and everyone will need to read and sign again.`
                       : `Saving a change makes version ${a.version + 1}. ${firstName(other.name)} will be told.`}
                   </div>
                   <AgreementTermsForm agreement={a} saving={saving} onSave={onSave} onCancel={() => setEditing(false)} />
@@ -262,9 +306,15 @@ const AgreementDetail = () => {
               ) : (
                 <>
                   <div className="mb-5 grid gap-3 sm:grid-cols-3">
-                    <Fact label="Agreed amount" value={formatMoney(a.amount)} hint="Fixed by the accepted proposal" />
+                    {money
+                      ? <Fact label="Agreed amount" value={formatMoney(a.amount ?? 0)} hint="Fixed by the accepted proposal" />
+                      : <Fact label="Participation" value={PARTICIPATION_LABELS[a.participationType]} hint="No money goes into the project under this agreement" />}
                     <Fact label="Version" value={String(a.version)} hint={`Fingerprint ${shortHash(a.hash)}`} />
-                    <Fact label="Payments" value={String(a.terms.schedule.length)} hint={a.terms.schedule.length === 1 ? "one payment" : "payments in the schedule"} />
+                    {money
+                      ? <Fact label="Payments" value={String(a.terms.schedule.length)} hint={a.terms.schedule.length === 1 ? "one payment" : "payments in the schedule"} />
+                      : a.participationType === "contractor"
+                        ? <Fact label="Compensation" value={a.terms.compensation_amount != null ? formatMoney(a.terms.compensation_amount) : "As agreed"} hint="Paid by the project; not an investment" />
+                        : <Fact label="Equity" value={a.terms.equity_percent != null ? `${a.terms.equity_percent}%` : "None"} hint="Only what this agreement says" />}
                   </div>
                   <AgreementDocument agreement={a} />
                 </>
@@ -279,25 +329,42 @@ const AgreementDetail = () => {
                 return (
                   <div key={key} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
                     <div>
-                      <div className="font-medium">{person.name} <span className="text-xs font-normal text-muted-foreground">({key === "investor" ? "investor" : "founder"})</span></div>
-                      <div className="text-xs text-muted-foreground">{person.email ?? "Email appears after they confirm"}</div>
+                      <div className="font-medium">{person.name} <span className="text-xs font-normal text-muted-foreground">({roleOf(key)})</span></div>
+                      <div className="text-xs text-muted-foreground">{person.email ?? "Email appears after they sign"}</div>
                     </div>
                     <div className="text-sm">
-                      {c ? <span className="text-emerald-600 dark:text-emerald-400">Confirmed version {c.version} · {formatWhen(c.confirmedAt)}</span>
-                        : <span className="text-muted-foreground">Has not confirmed version {a.version}</span>}
+                      {c ? (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 className="h-4 w-4" />
+                          {c.method === "typed_name_otp" ? `Signed version ${c.version}` : `Confirmed version ${c.version}`} · {formatWhen(c.confirmedAt)}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">{a.status === "draft" ? `Has not signed version ${a.version}` : "Did not sign"}</span>
+                      )}
                     </div>
                   </div>
                 );
               })}
               {a.confirmations.length > 0 && (
                 <div className="px-5 py-4">
-                  <div className="mb-2 text-sm font-medium">Record of every confirmation</div>
-                  <ul className="space-y-2 text-xs text-muted-foreground">
+                  <div className="mb-2 text-sm font-medium">Record of every signature</div>
+                  <ul className="space-y-3 text-xs text-muted-foreground">
                     {[...a.confirmations].reverse().map(c => (
-                      <li key={c.id}>
-                        <span className="text-foreground">{c.name ?? "Unknown"}{c.email ? ` <${c.email}>` : ""}</span> confirmed version {c.version}
-                        {c.version !== a.version ? " (an earlier version, no longer counts)" : ""} on {formatWhen(c.confirmedAt)}
-                        {c.ip ? ` from ${c.ip}` : ""}. Fingerprint {shortHash(c.hash)}.
+                      <li key={c.id} data-testid="signature-record">
+                        {c.method === "typed_name_otp" ? (
+                          <>
+                            <span className="text-foreground">{c.signatureName}</span> ({c.email}) signed version {c.version}
+                            {c.version !== a.version ? " (an earlier version, no longer counts)" : ""} on {formatWhen(c.confirmedAt)}
+                            {c.ip ? ` from ${c.ip}` : ""}. Email verified by one-time code{c.emailVerifiedAt ? ` on ${formatWhen(c.emailVerifiedAt)}` : ""}.
+                            {c.consentGiven ? " Agreed to sign electronically." : ""}{c.reviewedAt ? ` Read the agreement on ${formatWhen(c.reviewedAt)}.` : ""} Fingerprint {shortHash(c.hash)}.
+                          </>
+                        ) : (
+                          <>
+                            <span className="text-foreground">{c.name ?? "Unknown"}{c.email ? ` <${c.email}>` : ""}</span> confirmed version {c.version}
+                            {c.version !== a.version ? " (an earlier version, no longer counts)" : ""} on {formatWhen(c.confirmedAt)}
+                            {c.ip ? ` from ${c.ip}` : ""}. One-click confirmation, from before electronic signing. Fingerprint {shortHash(c.hash)}.
+                          </>
+                        )}
                       </li>
                     ))}
                   </ul>
@@ -321,14 +388,15 @@ const AgreementDetail = () => {
         </Tabs>
       </div>
 
-      <ConfirmAgreementDialog agreement={confirming ? a : null} otherName={other.name} busy={busy} onConfirm={onConfirm} onClose={() => setConfirming(false)} />
+      <SignAgreementDialog agreement={signing ? a : null} otherName={other.name} onSigned={onSigned} onClose={() => { setSigning(false); load(false); }} />
+      <RejectAgreementDialog open={rejecting} otherName={other.name} busy={busy} onReject={onReject} onClose={() => setRejecting(false)} />
 
       <AlertDialog open={cancelling} onOpenChange={setCancelling}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Cancel this agreement?</AlertDialogTitle>
             <AlertDialogDescription>
-              {firstName(other.name)} will be told. The proposal will be marked withdrawn and the money will not count as raised. To work together again, a new proposal is needed.
+              {firstName(other.name)} will be told. The proposal will be marked withdrawn and {money ? "the money will not count as raised" : "the participation will not start"}. To work together again, a new proposal is needed.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

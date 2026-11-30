@@ -15,6 +15,7 @@ const db = vi.hoisted(() => ({
   upserts: [] as any[],
   deletes: [] as any[],
   pitchError: null as any,
+  presenterUpserts: [] as any[],
 }));
 const auth = vi.hoisted(() => ({ user: { id: "11111111-1111-4111-8111-111111111111" } }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -32,6 +33,14 @@ vi.mock("@/integrations/supabase/client", () => ({
       }
       : table === "pitch_documents"
       ? { select: () => chain({ data: db.docs, error: null }) }
+      // The public presenter section (individual or company) is covered by IdeaFormPresenter.test.tsx.
+      : table === "idea_presenters"
+      ? {
+        select: () => chain({ data: null, error: null }),
+        upsert: (payload: any) => { db.presenterUpserts.push(payload); return chain({ error: null }); },
+      }
+      : table === "profiles" || table === "entrepreneur_microsites"
+      ? { select: () => chain({ data: null, error: null }) }
       : {
         select: () => chain({ data: db.pitch, error: null }),
         upsert: (payload: any) => { db.upserts.push(payload); return chain({ error: db.pitchError }); },
@@ -62,6 +71,7 @@ const save = () => fireEvent.click(screen.getByRole("button", { name: /publish p
 
 beforeEach(() => {
   db.idea = null; db.pitch = null; db.docs = []; db.inserted = []; db.updated = []; db.upserts = []; db.deletes = []; db.pitchError = null;
+  db.presenterUpserts = [];
   toast.success.mockReset(); toast.error.mockReset();
 });
 

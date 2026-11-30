@@ -6,8 +6,9 @@ import { AgreementStatus, formatMoney, isCommitted } from "@/lib/portfolio";
 import { supabase } from "@/integrations/supabase/client";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { ParticipationOverview } from "@/components/participation/ParticipationOverview";
 import { Link } from "react-router-dom";
-import { TrendingUp, Lightbulb, Heart, MessageSquare, Plus, Eye, DollarSign, Users } from "lucide-react";
+import { TrendingUp, Lightbulb, Heart, MessageSquare, Plus, Eye, DollarSign, Users, Globe } from "lucide-react";
 import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, CartesianGrid, AreaChart, Area } from "recharts";
 
 const sample = [
@@ -95,6 +96,8 @@ const Dashboard = () => {
           <Stat icon={DollarSign} label={isInvestor ? "Invested" : "Raised"} value={formatMoney(money)} accent="bg-accent" />
         </div>
 
+        {user && !isAdmin && <ParticipationOverview userId={user.id} />}
+
         <div className="grid lg:grid-cols-3 gap-6">
           <Card className="glass-card p-6 lg:col-span-2">
             <div className="flex items-center justify-between mb-4">
@@ -140,6 +143,9 @@ const Dashboard = () => {
                   </Link>
                   <Link to="/app/ideas" className="flex items-center justify-between p-3 rounded-xl hover:bg-muted transition-colors">
                     <span className="flex items-center gap-3 text-sm"><Lightbulb className="h-4 w-4 text-primary" /> Manage my ideas</span>
+                  </Link>
+                  <Link to="/app/microsite" className="flex items-center justify-between p-3 rounded-xl hover:bg-muted transition-colors">
+                    <span className="flex items-center gap-3 text-sm"><Globe className="h-4 w-4 text-accent" /> Edit public microsite</span>
                   </Link>
                 </>
               )}

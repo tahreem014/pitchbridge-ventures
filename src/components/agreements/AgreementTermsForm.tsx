@@ -7,12 +7,17 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  AGREEMENT_TYPES, AgreementItem, AgreementType, LIMITS, MAX_PAYMENTS, REPAYMENT_LABELS, Repayment, TYPE_HELP, TYPE_LABELS, TermsForm,
-  formFromAgreement, formatExactMoney, scheduleTotal, termsFromForm, validateTerms,
+  AGREEMENT_TYPES, AgreementItem, AgreementType, IP_LABELS, IpOwnership, LIMITS, MAX_PAYMENTS, REPAYMENT_LABELS, Repayment, TYPE_HELP, TYPE_LABELS, TermsForm,
+  documentTitle, formFromAgreement, formatExactMoney, isInvestmentType, roleWord, scheduleTotal, termsFromForm, validateTerms,
 } from "@/lib/agreements";
 import { cn } from "@/lib/utils";
 
+const IP_CHOICES: IpOwnership[] = ["startup", "licensed", "contractor"];
+const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
+
 // Either party can edit a draft. The database checks everything again, so this only helps people fix problems early.
+// An investment agreement can switch between equity, loan and other; the other documents keep their type, and only
+// an agreement with an amount (an investment, or equity bought for a price) has a payment schedule.
 export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel }: {
   agreement: AgreementItem;
   saving?: boolean;
@@ -21,45 +26,68 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
 }) => {
   const initial = useMemo(() => formFromAgreement(agreement), [agreement]);
   const [form, setForm] = useState<TermsForm>(initial);
+  const amount = agreement.amount;
+  const investment = isInvestmentType(agreement.type);
+  const role = capital(roleWord(form.type));
 
   const set = <K extends keyof TermsForm>(key: K, value: TermsForm[K]) => setForm(f => ({ ...f, [key]: value }));
   const setRow = (index: number, patch: Partial<TermsForm["schedule"][number]>) =>
     setForm(f => ({ ...f, schedule: f.schedule.map((row, i) => (i === index ? { ...row, ...patch } : row)) }));
   const removeRow = (index: number) => setForm(f => ({ ...f, schedule: f.schedule.filter((_, i) => i !== index) }));
   const addRow = () => setForm(f => {
-    const remaining = Math.max(0, agreement.amount - scheduleTotal(f.schedule));
+    const remaining = Math.max(0, (amount ?? 0) - scheduleTotal(f.schedule));
     return { ...f, schedule: [...f.schedule, { dueDate: "", amount: remaining > 0 ? String(Math.round(remaining * 100) / 100) : "", note: "" }] };
   });
 
   const total = scheduleTotal(form.schedule);
-  const balanced = Math.abs(total - agreement.amount) <= 0.005;
-  const problems = validateTerms(form, agreement.amount, false);
+  const balanced = amount != null && Math.abs(total - amount) <= 0.005;
+  const problems = validateTerms(form, amount, false);
   // Things that are fine in a draft but must be filled in before anyone can confirm.
-  const toFill = validateTerms(form, agreement.amount, true).filter(p => !problems.includes(p));
+  const toFill = validateTerms(form, amount, true).filter(p => !problems.includes(p));
   const changed = JSON.stringify(termsFromForm(form)) !== JSON.stringify(termsFromForm(initial));
+
+  const area = (key: keyof TermsForm, id: string, label: string, max: number, opts: { rows?: number; placeholder?: string; optional?: boolean; className?: string } = {}) => (
+    <div className={opts.className}>
+      <Label htmlFor={id}>{label}{opts.optional && <span className="font-normal text-muted-foreground"> (optional)</span>}</Label>
+      <Textarea id={id} rows={opts.rows ?? 3} value={String(form[key])} maxLength={max} placeholder={opts.placeholder} onChange={e => set(key, e.target.value as TermsForm[typeof key])} />
+    </div>
+  );
+  const line = (key: keyof TermsForm, id: string, label: string, max: number, opts: { placeholder?: string; optional?: boolean; className?: string } = {}) => (
+    <div className={opts.className}>
+      <Label htmlFor={id}>{label}{opts.optional && <span className="font-normal text-muted-foreground"> (optional)</span>}</Label>
+      <Input id={id} value={String(form[key])} maxLength={max} placeholder={opts.placeholder} onChange={e => set(key, e.target.value as TermsForm[typeof key])} />
+    </div>
+  );
 
   return (
     <form
       className="space-y-6"
       onSubmit={e => { e.preventDefault(); if (problems.length === 0 && changed && !saving) onSave(form); }}
     >
-      <fieldset className="space-y-3">
-        <legend className="mb-1 font-display font-semibold">Type of agreement</legend>
-        <RadioGroup value={form.type} onValueChange={v => set("type", v as AgreementType)} className="grid gap-3 md:grid-cols-3">
-          {AGREEMENT_TYPES.map(type => (
-            <Label
-              key={type} htmlFor={`type-${type}`}
-              className={cn("flex cursor-pointer items-start gap-3 rounded-xl border p-4 font-normal", form.type === type ? "border-primary bg-primary/5" : "border-border")}
-            >
-              <RadioGroupItem id={`type-${type}`} value={type} className="mt-0.5" />
-              <span>
-                <span className="block font-medium">{TYPE_LABELS[type]}</span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">{TYPE_HELP[type]}</span>
-              </span>
-            </Label>
-          ))}
-        </RadioGroup>
-      </fieldset>
+      {investment ? (
+        <fieldset className="space-y-3">
+          <legend className="mb-1 font-display font-semibold">Type of agreement</legend>
+          <RadioGroup value={form.type} onValueChange={v => set("type", v as AgreementType)} className="grid gap-3 md:grid-cols-3">
+            {AGREEMENT_TYPES.map(type => (
+              <Label
+                key={type} htmlFor={`type-${type}`}
+                className={cn("flex cursor-pointer items-start gap-3 rounded-xl border p-4 font-normal", form.type === type ? "border-primary bg-primary/5" : "border-border")}
+              >
+                <RadioGroupItem id={`type-${type}`} value={type} className="mt-0.5" />
+                <span>
+                  <span className="block font-medium">{TYPE_LABELS[type]}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{TYPE_HELP[type]}</span>
+                </span>
+              </Label>
+            ))}
+          </RadioGroup>
+        </fieldset>
+      ) : (
+        <p className="rounded-xl border border-border bg-muted/40 px-4 py-3 text-sm">
+          <span className="font-medium">{documentTitle(agreement)}.</span>{" "}
+          <span className="text-muted-foreground">The type of participation is fixed by the accepted proposal. Nothing beyond what these terms say is given.</span>
+        </p>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         {form.type === "equity" && (
@@ -103,11 +131,69 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
             </div>
           </>
         )}
+
+        {investment && (
+          <>
+            {form.type !== "other" && area("expectedReturns", "expected-returns", "Expected returns", LIMITS.returns, { rows: 2, optional: true })}
+            {area("investmentConditions", "investment-conditions", "Conditions of the investment", LIMITS.longText, { rows: 2, optional: true, className: form.type === "other" ? "md:col-span-2" : undefined })}
+          </>
+        )}
+
+        {form.type === "co_founder" && (
+          <>
+            {line("roleTitle", "role-title", "Co-founder role", LIMITS.roleTitle, { placeholder: "CTO" })}
+            {line("timeCommitment", "time-commitment", "Time commitment", LIMITS.timeCommitment, { placeholder: "Full time", optional: true })}
+            {area("decisionRights", "decision-rights", "Decision-making rights", LIMITS.longText, { className: "md:col-span-2" })}
+            <div>
+              <Label htmlFor="cofounder-equity">Equity (%) <span className="font-normal text-muted-foreground">(optional)</span></Label>
+              <Input id="cofounder-equity" type="number" inputMode="decimal" min={0} max={100} step="0.01" value={form.equityPercent} onChange={e => set("equityPercent", e.target.value)} />
+              <p className="mt-1 text-xs text-muted-foreground">Leave empty if the co-founder receives no equity.</p>
+            </div>
+            {line("vesting", "vesting", "Vesting", LIMITS.vesting, { placeholder: "4 years, 1-year cliff", optional: true })}
+            {area("exitConditions", "exit-conditions", "Expectations and exit conditions", LIMITS.longText, { className: "md:col-span-2" })}
+          </>
+        )}
+
+        {form.type === "equity_holder" && (
+          <>
+            <div>
+              <Label htmlFor="holder-equity">Equity the equity holder receives (%)</Label>
+              <Input id="holder-equity" type="number" inputMode="decimal" min={0} max={100} step="0.01" value={form.equityPercent} onChange={e => set("equityPercent", e.target.value)} />
+            </div>
+            <p className="self-end pb-2 text-xs text-muted-foreground">{amount != null ? `Price fixed by the accepted proposal: ${formatExactMoney(amount)}.` : "No price is paid for this equity."}</p>
+            {area("ownershipRights", "ownership-rights", "Ownership rights", LIMITS.longText, { className: "md:col-span-2" })}
+            {area("equityConditions", "equity-conditions", "Conditions", LIMITS.longText, { rows: 2, optional: true, className: "md:col-span-2" })}
+          </>
+        )}
+
+        {form.type === "contractor" && (
+          <>
+            {area("services", "services", "Services", LIMITS.longText, { className: "md:col-span-2" })}
+            {area("deliverables", "deliverables", "Deliverables", LIMITS.longText, { rows: 2, className: "md:col-span-2" })}
+            {line("timeline", "timeline", "Deadline or timeline", LIMITS.timeline, { placeholder: "6 weeks from signing" })}
+            <div>
+              <Label htmlFor="compensation-amount">Fee (USD) <span className="font-normal text-muted-foreground">(optional)</span></Label>
+              <Input id="compensation-amount" type="number" inputMode="decimal" min={0} step="0.01" value={form.compensationAmount} onChange={e => set("compensationAmount", e.target.value)} />
+            </div>
+            {area("compensationTerms", "compensation-terms", "Compensation terms", LIMITS.compensation, { rows: 2, className: "md:col-span-2" })}
+            <fieldset className="md:col-span-2">
+              <legend className="text-sm font-medium">Who owns the work</legend>
+              <RadioGroup value={form.ipOwnership || undefined} onValueChange={v => set("ipOwnership", v as IpOwnership)} className="mt-1.5 space-y-1.5">
+                {IP_CHOICES.map(choice => (
+                  <Label key={choice} htmlFor={`ip-${choice}`} className="flex cursor-pointer items-center gap-2 text-sm font-normal">
+                    <RadioGroupItem id={`ip-${choice}`} value={choice} /> {IP_LABELS[choice]}
+                  </Label>
+                ))}
+              </RadioGroup>
+            </fieldset>
+          </>
+        )}
       </div>
 
+      {amount != null && (
       <fieldset className="space-y-3">
         <legend className="font-display font-semibold">Payment schedule</legend>
-        <p className="text-xs text-muted-foreground">The agreed amount is {formatExactMoney(agreement.amount)}. The payments must add up to exactly that.</p>
+        <p className="text-xs text-muted-foreground">The agreed amount is {formatExactMoney(amount)}. The payments must add up to exactly that.</p>
         {form.schedule.map((row, i) => (
           <div key={i} className="grid grid-cols-2 items-end gap-2 rounded-xl border border-border p-3 md:grid-cols-[150px_150px_1fr]">
             <div>
@@ -135,10 +221,11 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
             <Plus className="mr-1.5 h-3.5 w-3.5" /> Add payment
           </Button>
           <p data-testid="payments-total" className={cn("text-sm font-medium", balanced ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400")}>
-            Payments total {formatExactMoney(total)} of {formatExactMoney(agreement.amount)}
+            Payments total {formatExactMoney(total)} of {formatExactMoney(amount)}
           </p>
         </div>
       </fieldset>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
@@ -146,13 +233,16 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
           <Textarea id="founder-responsibilities" rows={5} value={form.founderResponsibilities} maxLength={LIMITS.responsibilities} onChange={e => set("founderResponsibilities", e.target.value)} />
         </div>
         <div>
-          <Label htmlFor="investor-responsibilities">Investor's responsibilities</Label>
+          <Label htmlFor="investor-responsibilities">{role}'s responsibilities</Label>
           <Textarea id="investor-responsibilities" rows={5} value={form.investorResponsibilities} maxLength={LIMITS.responsibilities} onChange={e => set("investorResponsibilities", e.target.value)} />
         </div>
         <div>
           <Label htmlFor="governing-law">Governing law</Label>
           <Input id="governing-law" value={form.governingLaw} maxLength={LIMITS.governingLaw} placeholder="The laws of Pakistan" onChange={e => set("governingLaw", e.target.value)} />
         </div>
+        {area("ipTerms", "ip-terms", "Intellectual property", LIMITS.longText, { rows: 2, optional: true, placeholder: "Anything to add to the standard intellectual property clause.", className: "md:col-span-2" })}
+        {area("terminationTerms", "termination-terms", "Duration and termination", LIMITS.longText, { rows: 2, optional: true, placeholder: "Anything to add to the standard duration and termination clause.", className: "md:col-span-2" })}
+        {area("contributionTerms", "contribution-terms", "Contributions and idea ownership", LIMITS.longText, { rows: 2, optional: true, placeholder: "How contributions are recognised, and anything agreed about who owns the idea, its IP or equity. Contributions alone never transfer ownership.", className: "md:col-span-2" })}
         <div className="md:col-span-2">
           <Label htmlFor="additional-terms">Additional terms (optional)</Label>
           <Textarea id="additional-terms" rows={4} value={form.additionalTerms} maxLength={LIMITS.additionalTerms} onChange={e => set("additionalTerms", e.target.value)} />

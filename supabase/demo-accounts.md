@@ -1,12 +1,12 @@
 # Demo login (development only)
 
-A ready-to-use **investor** account in the PitchBridge Supabase project, for testing investor features
+A ready-to-use **investor** account in the live PitchBridge Supabase project (`riwiqtfzsemxhaaasvph`, enabled 2026-11-24), for testing investor features
 such as Discover, Saved and "Send proposal".
 
 | | |
 |---|---|
 | Email | `priya.nair@demo.pitchbridge.test` |
-| Password | `Demo-70d64cc546f8!` |
+| Password | in `supabase/demo-login.local` (git-ignored, not committed) |
 | Role | investor |
 | Name | Priya Nair (Partner at Horizon Angels) |
 
@@ -28,3 +28,16 @@ The other demo users from `demo-data.sql` cannot sign in.
   founder. Only when both have confirmed the same version does the money count as raised.
 - The main account also has two drafts waiting for its confirmation (a loan it is giving to LedgerLeaf as investor, and a revenue share Sofia
   proposed for SkillSwap as founder), a cancelled one, and signed ones for Lumora Health and SkillSwap.
+
+## Entrepreneur microsites
+
+Public pages (no sign-in needed), from `demo-data.sql` section 9:
+
+- http://localhost:8080/entrepreneurs/amara-okafor (Lumora Health, ChainNotary)
+- http://localhost:8080/entrepreneurs/daniel-reyes (LedgerLeaf, Verdant Bites, PromptPilot)
+- http://localhost:8080/entrepreneurs/sana-malik (GridSage, CraftCircle)
+- `lukas-brandt` is an **unpublished** draft: visitors get "not found" (his account cannot sign in, so nobody previews it). It exists to check that drafts stay hidden.
+
+The main (real) account has no microsite on purpose, so you can create one on **My microsite** in the app and publish it.
+The same script also gives the main account's SkillSwap idea 14 days of views (Founder analytics) and a three-version
+pitch history (Protected pitch, version history).

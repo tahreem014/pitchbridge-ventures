@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Search } from "lucide-react";
 import { IdeaCardItem } from "@/components/IdeaCardItem";
 import { toast } from "sonner";
+import { PRESENTER_FILTERS, PresenterFilter, withCompanyNames } from "@/lib/presenter";
 
 const CATEGORIES = ["All", "AI / ML", "FinTech", "HealthTech", "ClimateTech", "SaaS", "Consumer", "Marketplace", "DeepTech", "Web3"];
 const STAGES = ["All", "idea", "prototype", "mvp", "early_revenue", "scaling"];
@@ -18,6 +19,7 @@ const Discover = () => {
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("All");
   const [stage, setStage] = useState("All");
+  const [presentedBy, setPresentedBy] = useState<PresenterFilter>("all");
 
   useEffect(() => {
     let cancel = false;
@@ -25,17 +27,19 @@ const Discover = () => {
       let q = supabase.from("ideas").select("*").eq("status", "published").eq("visibility", "public").order("created_at", { ascending: false });
       if (category !== "All") q = q.eq("category", category);
       if (stage !== "All") q = q.eq("stage", stage as any);
+      if (presentedBy !== "all") q = q.eq("presenter_type", presentedBy);
       if (search) q = q.ilike("title", `%${search}%`);
       const { data } = await q;
+      const named = await withCompanyNames(data ?? []);
       if (cancel) return;
-      setIdeas(data ?? []);
+      setIdeas(named);
       if (user) {
         const { data: f } = await supabase.from("favorites").select("idea_id").eq("user_id", user.id);
         setFavs(new Set((f ?? []).map(x => x.idea_id)));
       }
     })();
     return () => { cancel = true; };
-  }, [search, category, stage, user]);
+  }, [search, category, stage, presentedBy, user]);
 
   const toggleFav = async (id: string) => {
     if (!user) return;
@@ -68,6 +72,10 @@ const Discover = () => {
           <Select value={stage} onValueChange={setStage}>
             <SelectTrigger className="md:w-44"><SelectValue /></SelectTrigger>
             <SelectContent>{STAGES.map(s => <SelectItem key={s} value={s}>{s.replace("_"," ")}</SelectItem>)}</SelectContent>
+          </Select>
+          <Select value={presentedBy} onValueChange={v => setPresentedBy(v as PresenterFilter)}>
+            <SelectTrigger className="md:w-48" aria-label="Presented by"><SelectValue /></SelectTrigger>
+            <SelectContent>{PRESENTER_FILTERS.map(f => <SelectItem key={f.value} value={f.value}>{f.label}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         {ideas.length === 0 ? (

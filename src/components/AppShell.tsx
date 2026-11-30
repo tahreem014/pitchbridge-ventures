@@ -6,7 +6,7 @@ import { RoleSwitcher } from "./RoleSwitcher";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Lightbulb, Compass, MessageSquare, Heart, BarChart3,
-  Users, FileCheck, Flag, Send, Briefcase, User, LogOut, Plus, ShieldCheck, FileSignature,
+  Users, FileCheck, Flag, Send, Briefcase, User, LogOut, Plus, ShieldCheck, FileSignature, Globe,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
@@ -21,6 +21,7 @@ import { ReactNode } from "react";
 const entrepreneurNav = [
   { title: "Dashboard", url: "/app", icon: LayoutDashboard },
   { title: "My Ideas", url: "/app/ideas", icon: Lightbulb },
+  { title: "My microsite", url: "/app/microsite", icon: Globe },
   { title: "Proposals", url: "/app/proposals", icon: Send },
   { title: "Agreements", url: "/app/agreements", icon: FileSignature },
   { title: "Pitch access", url: "/app/access", icon: ShieldCheck },

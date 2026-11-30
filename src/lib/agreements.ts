@@ -1,74 +1,40 @@
-import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
-import { displayName } from "@/lib/messages";
+import {
+  AGREEMENT_COLUMNS, CONFIRMATION_COLUMNS, AgreementItem, AgreementRow, AgreementType, AgreementTerms, ConfirmationRow, FinalPdf, InvestmentType, IpOwnership,
+  PARTICIPATION_LABELS, ParticipationType, PartyKey, Party, ProfileRow, Repayment, confirmedNow, formatDay, formatExactMoney, isElectronicTemplate,
+  isInvestmentType, toAgreementItem,
+} from "@/lib/agreementCore";
 import { formatWhen } from "@/lib/pitchAccess";
-import { AgreementStatus, formatMoney } from "@/lib/portfolio";
+import { formatMoney } from "@/lib/portfolio";
 
-export type { AgreementStatus };
-export type AgreementType = "equity" | "loan" | "other";
-export type Repayment = "monthly" | "quarterly" | "at_maturity";
-export type PartyKey = "investor" | "entrepreneur";
+// The agreement model (types, labels, signing status, formatting) lives in agreementCore so the signing server
+// function can use the very same code. Everything is re-exported here, so the rest of the app imports from one place.
+export * from "@/lib/agreementCore";
 
-export const AGREEMENT_TYPES: AgreementType[] = ["equity", "loan", "other"];
-export const TYPE_LABELS: Record<AgreementType, string> = { equity: "Equity investment", loan: "Loan", other: "Other arrangement" };
-export const TYPE_HELP: Record<AgreementType, string> = {
+// The three kinds of investment agreement. Agreements for the other participation types keep their one type.
+export const AGREEMENT_TYPES: InvestmentType[] = ["equity", "loan", "other"];
+export const TYPE_HELP: Record<InvestmentType, string> = {
   equity: "The investor receives a share of the company in exchange for the money.",
   loan: "The founder borrows the money and pays it back over time, usually with interest.",
   other: "Anything else, such as a revenue share. Describe it in your own words.",
 };
-export const REPAYMENT_LABELS: Record<Repayment, string> = { monthly: "Monthly", quarterly: "Quarterly", at_maturity: "All at the end of the loan" };
-export const STATUS_LABELS: Record<AgreementStatus, string> = { draft: "Waiting for confirmations", executed: "Signed", cancelled: "Cancelled" };
 
 export const MAX_PAYMENTS = 12;
-export const LIMITS = { governingLaw: 120, responsibilities: 2000, additionalTerms: 3000, paymentNote: 120, title: 80, description: 3000 };
+export const LIMITS = {
+  governingLaw: 120, responsibilities: 2000, additionalTerms: 3000, paymentNote: 120, title: 80, description: 3000, rejectionReason: 500,
+  longText: 2000, returns: 1000, roleTitle: 120, timeCommitment: 200, vesting: 1000, timeline: 300, compensation: 1000,
+};
 
-export interface ScheduleItem { due_date: string; amount: number; note?: string }
+// The participant's role in words ("investor", "co-founder", ...), as in "Describe the co-founder's responsibilities".
+export const roleWord = (type: AgreementType) => PARTICIPATION_LABELS[isInvestmentType(type) ? "investor" : type].toLowerCase();
 
-// What the agreement says, as stored in the database (only the fields of its type are present).
-export interface AgreementTerms {
-  governing_law: string;
-  founder_responsibilities: string;
-  investor_responsibilities: string;
-  additional_terms: string;
-  schedule: ScheduleItem[];
-  equity_percent?: number;
-  interest_rate?: number;
-  term_months?: number;
-  repayment?: Repayment;
-  arrangement_title?: string;
-  arrangement_description?: string;
-}
-
-export interface Party { id: string; name: string; email: string | null; avatar: string | null }
-
-export interface ConfirmationItem {
-  id: string; userId: string; party: PartyKey; version: number; hash: string;
-  name: string | null; email: string | null; ip: string | null; userAgent: string | null; confirmedAt: string;
-}
+// True when the agreement moves money into the project (an investment, or equity bought for a price).
+export const hasMoney = (a: Pick<AgreementItem, "amount">) => a.amount != null;
+// What is lost when an agreement does not go ahead.
+const lostLine = (a: Pick<AgreementItem, "amount">) => (hasMoney(a) ? "The money does not count." : "The participation does not start.");
 
 export interface EventItem { id: string; actorId: string | null; event: string; version: number | null; details: unknown; createdAt: string }
-
-export interface AgreementItem {
-  id: string;
-  proposalId: string;
-  ideaId: string;
-  ideaTitle: string | null;       // null when the idea is no longer visible to this person
-  type: AgreementType;
-  amount: number;
-  terms: AgreementTerms;
-  version: number;
-  hash: string;
-  status: AgreementStatus;
-  templateVersion: string;
-  executedAt: string | null;
-  cancelledAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-  investor: Party;
-  founder: Party;
-  confirmations: ConfirmationItem[];
-}
 
 // ---------- editing form ----------
 
@@ -79,14 +45,32 @@ export interface TermsForm {
   type: AgreementType;
   governingLaw: string;
   founderResponsibilities: string;
-  investorResponsibilities: string;
+  investorResponsibilities: string;   // the participant's responsibilities, whatever the type
   additionalTerms: string;
+  ipTerms: string;
+  terminationTerms: string;
+  contributionTerms: string;
   equityPercent: string;
   interestRate: string;
   termMonths: string;
   repayment: Repayment | "";
   arrangementTitle: string;
   arrangementDescription: string;
+  expectedReturns: string;
+  investmentConditions: string;
+  roleTitle: string;
+  decisionRights: string;
+  timeCommitment: string;
+  vesting: string;
+  exitConditions: string;
+  ownershipRights: string;
+  equityConditions: string;
+  services: string;
+  deliverables: string;
+  timeline: string;
+  compensationTerms: string;
+  compensationAmount: string;
+  ipOwnership: IpOwnership | "";
   schedule: ScheduleRow[];
 }
 
@@ -98,16 +82,36 @@ export const formFromAgreement = (a: Pick<AgreementItem, "type" | "terms">): Ter
   founderResponsibilities: a.terms.founder_responsibilities ?? "",
   investorResponsibilities: a.terms.investor_responsibilities ?? "",
   additionalTerms: a.terms.additional_terms ?? "",
+  ipTerms: a.terms.ip_terms ?? "",
+  terminationTerms: a.terms.termination_terms ?? "",
+  contributionTerms: a.terms.contribution_terms ?? "",
   equityPercent: text(a.terms.equity_percent),
   interestRate: text(a.terms.interest_rate),
   termMonths: text(a.terms.term_months),
   repayment: a.terms.repayment ?? "",
   arrangementTitle: a.terms.arrangement_title ?? "",
   arrangementDescription: a.terms.arrangement_description ?? "",
+  expectedReturns: a.terms.expected_returns ?? "",
+  investmentConditions: a.terms.investment_conditions ?? "",
+  roleTitle: a.terms.role_title ?? "",
+  decisionRights: a.terms.decision_rights ?? "",
+  timeCommitment: a.terms.time_commitment ?? "",
+  vesting: a.terms.vesting ?? "",
+  exitConditions: a.terms.exit_conditions ?? "",
+  ownershipRights: a.terms.ownership_rights ?? "",
+  equityConditions: a.terms.equity_conditions ?? "",
+  services: a.terms.services ?? "",
+  deliverables: a.terms.deliverables ?? "",
+  timeline: a.terms.timeline ?? "",
+  compensationTerms: a.terms.compensation_terms ?? "",
+  compensationAmount: text(a.terms.compensation_amount),
+  ipOwnership: a.terms.ip_ownership ?? "",
   schedule: (a.terms.schedule ?? []).map(s => ({ dueDate: s.due_date, amount: String(s.amount), note: s.note ?? "" })),
 });
 
 const num = (value: string) => (value.trim() === "" ? NaN : Number(value));
+// Optional text is sent only when it has something in it (the database leaves empty optional fields out too).
+const optional = (key: keyof AgreementTerms, value: string): Partial<AgreementTerms> => (value.trim() ? { [key]: value.trim() } : {});
 
 // Only the fields of the chosen type are sent, so switching type never leaves stray terms behind.
 export const termsFromForm = (form: TermsForm): { type: AgreementType; terms: AgreementTerms } => {
@@ -117,12 +121,42 @@ export const termsFromForm = (form: TermsForm): { type: AgreementType; terms: Ag
     investor_responsibilities: form.investorResponsibilities.trim(),
     additional_terms: form.additionalTerms.trim(),
     schedule: form.schedule.map(s => ({ due_date: s.dueDate, amount: num(s.amount), ...(s.note.trim() ? { note: s.note.trim() } : {}) })),
+    ...optional("ip_terms", form.ipTerms),
+    ...optional("termination_terms", form.terminationTerms),
+    ...optional("contribution_terms", form.contributionTerms),
   };
-  if (form.type === "equity") return { type: "equity", terms: { ...base, equity_percent: num(form.equityPercent) } };
-  if (form.type === "loan") {
-    return { type: "loan", terms: { ...base, interest_rate: num(form.interestRate), term_months: num(form.termMonths), ...(form.repayment ? { repayment: form.repayment } : {}) } };
+  const investment = { ...optional("expected_returns", form.expectedReturns), ...optional("investment_conditions", form.investmentConditions) };
+  switch (form.type) {
+    case "equity":
+      return { type: "equity", terms: { ...base, equity_percent: num(form.equityPercent), ...investment } };
+    case "loan":
+      return { type: "loan", terms: { ...base, interest_rate: num(form.interestRate), term_months: num(form.termMonths), ...(form.repayment ? { repayment: form.repayment } : {}), ...investment } };
+    case "other":
+      return { type: "other", terms: { ...base, arrangement_title: form.arrangementTitle.trim(), arrangement_description: form.arrangementDescription.trim(), ...investment } };
+    case "co_founder":
+      return {
+        type: "co_founder",
+        terms: {
+          ...base, role_title: form.roleTitle.trim(), decision_rights: form.decisionRights.trim(), exit_conditions: form.exitConditions.trim(),
+          ...optional("time_commitment", form.timeCommitment), ...optional("vesting", form.vesting),
+          ...(form.equityPercent.trim() ? { equity_percent: num(form.equityPercent) } : {}),
+        },
+      };
+    case "equity_holder":
+      return {
+        type: "equity_holder",
+        terms: { ...base, equity_percent: num(form.equityPercent), ownership_rights: form.ownershipRights.trim(), ...optional("equity_conditions", form.equityConditions) },
+      };
+    case "contractor":
+      return {
+        type: "contractor",
+        terms: {
+          ...base, services: form.services.trim(), deliverables: form.deliverables.trim(), timeline: form.timeline.trim(),
+          compensation_terms: form.compensationTerms.trim(), ...(form.ipOwnership ? { ip_ownership: form.ipOwnership } : {}),
+          ...(form.compensationAmount.trim() ? { compensation_amount: num(form.compensationAmount) } : {}),
+        },
+      };
   }
-  return { type: "other", terms: { ...base, arrangement_title: form.arrangementTitle.trim(), arrangement_description: form.arrangementDescription.trim() } };
 };
 
 const isRealDate = (value: string) => {
@@ -135,29 +169,40 @@ const isRealDate = (value: string) => {
 
 export const scheduleTotal = (rows: ScheduleRow[]) => rows.reduce((total, r) => total + (Number.isFinite(num(r.amount)) ? num(r.amount) : 0), 0);
 
-const exactMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export const formatExactMoney = (value: number) => exactMoney.format(value || 0);
-
 // The same checks the database makes (it is the real gatekeeper), so people see the problem before they press save.
-// `complete` is false for saving a draft and true for confirming.
-export const validateTerms = (form: TermsForm, amount: number, complete: boolean): string[] => {
+// `complete` is false for saving a draft and true for signing. `amount` is null when no money goes into the project,
+// and then there is no payment schedule.
+export const validateTerms = (form: TermsForm, amount: number | null, complete: boolean): string[] => {
   const problems: string[] = [];
   const add = (message: string) => { if (!problems.includes(message)) problems.push(message); };
   const long = (value: string, max: number) => value.trim().length > max;
   const short = (value: string, min: number) => value.trim().length < min;
+  // A text field: too long is always a problem; too short only once it has to be complete.
+  const field = (value: string, label: string, max: number, min = 0, missing = "") => {
+    if (long(value, max)) add(`The ${label} can have at most ${max} characters`);
+    else if (complete && min > 0 && short(value, min)) add(missing);
+  };
+  const percent = (value: string, required: boolean, missing: string) => {
+    if (!value.trim()) { if (required) add(missing); return; }
+    const equity = num(value);
+    if (!Number.isFinite(equity)) add(missing);
+    else if (equity <= 0 || equity > 100) add("Equity must be more than 0 and at most 100 percent");
+  };
+  const role = roleWord(form.type);
 
   if (long(form.governingLaw, LIMITS.governingLaw)) add(`The governing law can have at most ${LIMITS.governingLaw} characters`);
   if (complete && short(form.governingLaw, 3)) add("Say which law governs the agreement");
   if (long(form.founderResponsibilities, LIMITS.responsibilities)) add("The founder's responsibilities are too long");
   if (complete && short(form.founderResponsibilities, 10)) add("Describe the founder's responsibilities");
-  if (long(form.investorResponsibilities, LIMITS.responsibilities)) add("The investor's responsibilities are too long");
-  if (complete && short(form.investorResponsibilities, 10)) add("Describe the investor's responsibilities");
+  if (long(form.investorResponsibilities, LIMITS.responsibilities)) add(`The ${role}'s responsibilities are too long`);
+  if (complete && short(form.investorResponsibilities, 10)) add(`Describe the ${role}'s responsibilities`);
   if (long(form.additionalTerms, LIMITS.additionalTerms)) add("The additional terms are too long");
+  field(form.ipTerms, "intellectual property terms", LIMITS.longText);
+  field(form.terminationTerms, "duration and termination terms", LIMITS.longText);
+  field(form.contributionTerms, "contribution and idea ownership terms", LIMITS.longText);
 
   if (form.type === "equity") {
-    const equity = num(form.equityPercent);
-    if (!Number.isFinite(equity)) add("Enter the equity percentage");
-    else if (equity <= 0 || equity > 100) add("Equity must be more than 0 and at most 100 percent");
+    percent(form.equityPercent, true, "Enter the equity percentage");
   } else if (form.type === "loan") {
     const rate = num(form.interestRate);
     if (!Number.isFinite(rate)) add("Enter the yearly interest rate (0 for none)");
@@ -166,13 +211,42 @@ export const validateTerms = (form: TermsForm, amount: number, complete: boolean
     if (!Number.isFinite(months)) add("Enter the length of the loan in months");
     else if (!Number.isInteger(months) || months < 1 || months > 120) add("The loan must last between 1 and 120 whole months");
     if (!form.repayment) add("Choose how the loan is repaid");
-  } else {
+  } else if (form.type === "other") {
     if (long(form.arrangementTitle, LIMITS.title)) add(`The arrangement title can have at most ${LIMITS.title} characters`);
     if (complete && short(form.arrangementTitle, 3)) add("Give the arrangement a title");
     if (long(form.arrangementDescription, LIMITS.description)) add("The arrangement description is too long");
     if (complete && short(form.arrangementDescription, 10)) add("Describe the arrangement");
+  } else if (form.type === "co_founder") {
+    field(form.roleTitle, "co-founder role", LIMITS.roleTitle, 2, "Give the co-founder role a title");
+    field(form.decisionRights, "decision-making rights", LIMITS.longText, 10, "Describe the co-founder's decision-making rights");
+    field(form.timeCommitment, "time commitment", LIMITS.timeCommitment);
+    field(form.vesting, "vesting terms", LIMITS.vesting);
+    field(form.exitConditions, "exit conditions", LIMITS.longText, 10, "Describe the exit conditions");
+    percent(form.equityPercent, false, "Enter a valid equity percentage, or leave it empty for none");
+  } else if (form.type === "equity_holder") {
+    percent(form.equityPercent, true, "Enter an equity percentage above 0 and at most 100");
+    field(form.ownershipRights, "ownership rights", LIMITS.longText, 10, "Describe the equity holder's ownership rights");
+    field(form.equityConditions, "conditions", LIMITS.longText);
+  } else {
+    field(form.services, "services", LIMITS.longText, 10, "Describe the services");
+    field(form.deliverables, "deliverables", LIMITS.longText, 3, "List the deliverables");
+    field(form.timeline, "timeline", LIMITS.timeline, 3, "Give the deadline or timeline");
+    field(form.compensationTerms, "compensation terms", LIMITS.compensation, 3, "Describe the compensation");
+    if (form.compensationAmount.trim()) {
+      const pay = num(form.compensationAmount);
+      if (!Number.isFinite(pay) || pay < 0 || pay > 999_999_999_999) add("Enter a valid compensation amount");
+    }
+    if (!form.ipOwnership) add("Choose who owns the work the contractor creates");
+  }
+  if (isInvestmentType(form.type)) {
+    field(form.expectedReturns, "expected return", LIMITS.returns);
+    field(form.investmentConditions, "investment conditions", LIMITS.longText);
   }
 
+  if (amount == null) {
+    if (form.schedule.length > 0) add("This agreement has no payment into the project, so it has no payment schedule");
+    return problems;
+  }
   if (form.schedule.length < 1 || form.schedule.length > MAX_PAYMENTS) {
     add(`The payment schedule needs between 1 and ${MAX_PAYMENTS} payments`);
   } else {
@@ -194,15 +268,9 @@ export const validateTerms = (form: TermsForm, amount: number, complete: boolean
 export const myParty = (a: AgreementItem, userId: string): PartyKey => (a.investor.id === userId ? "investor" : "entrepreneur");
 export const counterpartOf = (a: AgreementItem, userId: string): Party => (a.investor.id === userId ? a.founder : a.investor);
 
-// Who has confirmed the version that is currently on the table. Earlier confirmations no longer count.
-export const confirmedNow = (a: AgreementItem): Record<PartyKey, ConfirmationItem | null> => ({
-  investor: a.confirmations.find(c => c.party === "investor" && c.version === a.version) ?? null,
-  entrepreneur: a.confirmations.find(c => c.party === "entrepreneur" && c.version === a.version) ?? null,
-});
-
 export type Turn = "you" | "them" | "none";
 
-// Whose move it is: yours while you have not confirmed the current version, then theirs.
+// Whose move it is: yours while you have not signed the current version, then theirs.
 export const turnOf = (a: AgreementItem, userId: string): Turn => {
   if (a.status !== "draft") return "none";
   const confirmed = confirmedNow(a);
@@ -213,42 +281,72 @@ export const turnOf = (a: AgreementItem, userId: string): Turn => {
 
 export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 
+// An agreement written on the old click-to-confirm template cannot be signed until someone saves its terms once,
+// which moves it to the electronic-signature template as a new version.
+export const needsTemplateUpgrade = (a: Pick<AgreementItem, "status" | "templateVersion">) => a.status === "draft" && !isElectronicTemplate(a.templateVersion);
+
+export const isOpenForSigning = (a: Pick<AgreementItem, "status" | "templateVersion" | "expiresAt">, now: Date = new Date()) =>
+  a.status === "draft" && isElectronicTemplate(a.templateVersion) && (a.expiresAt == null || new Date(a.expiresAt) > now);
+
+// "Sign by Dec 8, 2026, 4:30 PM", or null once the agreement is no longer waiting for signatures.
+export const signByLabel = (a: Pick<AgreementItem, "status" | "expiresAt">) => (a.status === "draft" && a.expiresAt ? formatWhen(a.expiresAt) : null);
+
 export const nextStep = (a: AgreementItem, userId: string): string => {
-  if (a.status === "cancelled") return "This agreement was cancelled, so the money does not count.";
-  if (a.status === "executed") return `Signed${a.executedAt ? ` on ${formatWhen(a.executedAt)}` : ""}. ${formatMoney(a.amount)} counts as raised.`;
   const other = firstName(counterpartOf(a, userId).name);
+  const lost = lostLine(a);
+  const lostLower = lost.charAt(0).toLowerCase() + lost.slice(1);
+  if (a.status === "cancelled") return `This agreement was cancelled, so ${lostLower}`;
+  if (a.status === "rejected") {
+    const by = a.rejectedBy === userId ? "You" : a.rejectedBy ? other : "A party";
+    return `${by} rejected this agreement${a.rejectionReason ? `: "${a.rejectionReason}"` : ""}. ${lost}`;
+  }
+  if (a.status === "expired") return `This agreement expired before both parties signed, so ${lostLower}`;
+  if (a.status === "executed") {
+    const done = a.amount != null ? `${formatMoney(a.amount)} counts as raised.` : `The ${PARTICIPATION_LABELS[a.participationType].toLowerCase()} participation is active.`;
+    return `Fully signed${a.executedAt ? ` on ${formatWhen(a.executedAt)}` : ""}. ${done}`;
+  }
+  if (!isElectronicTemplate(a.templateVersion)) return "This agreement uses an older template. Save its terms once to move it to electronic signing, then sign.";
   const confirmed = confirmedNow(a);
   const theirs = confirmed[myParty(a, userId) === "investor" ? "entrepreneur" : "investor"];
   if (turnOf(a, userId) === "you") {
     return theirs
-      ? `${other} confirmed version ${a.version}. Read it, and confirm if you agree.`
-      : "Read the terms, change anything you need, then confirm.";
+      ? `${other} signed version ${a.version}. Read it, and sign if you agree.`
+      : "Read the terms, change anything you need, then sign.";
   }
-  return `You confirmed version ${a.version}. Waiting for ${other} to confirm.`;
+  return `You signed version ${a.version}. Waiting for ${other} to sign.`;
 };
-
-export const impliedValuation = (amount: number, equityPercent: number) => (equityPercent > 0 ? amount / (equityPercent / 100) : null);
 
 export const summaryLine = (a: Pick<AgreementItem, "type" | "amount" | "terms">): string => {
-  const money = formatMoney(a.amount);
-  if (a.type === "equity") return a.terms.equity_percent != null ? `${money} for ${Number(a.terms.equity_percent)}% equity` : `${money} equity investment`;
-  if (a.type === "loan") {
-    const rate = a.terms.interest_rate != null ? `${Number(a.terms.interest_rate)}% interest` : "interest to be set";
-    return `${money} loan at ${rate}${a.terms.term_months != null ? ` for ${a.terms.term_months} months` : ""}`;
+  const money = formatMoney(a.amount ?? 0);
+  const pct = a.terms.equity_percent != null ? `${Number(a.terms.equity_percent)}%` : null;
+  switch (a.type) {
+    case "equity": return pct ? `${money} for ${pct} equity` : `${money} equity investment`;
+    case "loan": {
+      const rate = a.terms.interest_rate != null ? `${Number(a.terms.interest_rate)}% interest` : "interest to be set";
+      return `${money} loan at ${rate}${a.terms.term_months != null ? ` for ${a.terms.term_months} months` : ""}`;
+    }
+    case "other": return a.terms.arrangement_title ? `${money}: ${a.terms.arrangement_title}` : `${money} other arrangement`;
+    case "equity_holder": return `${pct ?? "Equity"} equity${a.amount != null ? ` for ${money}` : ", no price paid"}`;
+    case "co_founder": return `${a.terms.role_title || "Co-founder"}${pct ? `, ${pct} equity` : ", no equity"}`;
+    case "contractor": return a.terms.compensation_amount != null ? `Services for ${formatMoney(a.terms.compensation_amount)}` : "Services, compensation as agreed";
   }
-  return a.terms.arrangement_title ? `${money}: ${a.terms.arrangement_title}` : `${money} other arrangement`;
 };
 
-export const formatDay = (value: string) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  return m ? format(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])), "MMM d, yyyy") : value;
-};
+// The big number on agreement cards: the money for investments and paid equity, otherwise the participation type.
+export const headline = (a: Pick<AgreementItem, "amount" | "participationType">) =>
+  a.amount != null ? formatMoney(a.amount) : PARTICIPATION_LABELS[a.participationType];
 
 const CHANGE_LABELS: Record<string, string> = {
   agreement_type: "Type of agreement", governing_law: "Governing law", founder_responsibilities: "Founder's responsibilities",
-  investor_responsibilities: "Investor's responsibilities", additional_terms: "Additional terms", schedule: "Payment schedule",
+  investor_responsibilities: "Participant's responsibilities", additional_terms: "Additional terms", schedule: "Payment schedule",
   equity_percent: "Equity", interest_rate: "Interest rate", term_months: "Loan length", repayment: "Repayment",
   arrangement_title: "Arrangement title", arrangement_description: "Arrangement description",
+  ip_terms: "Intellectual property", termination_terms: "Duration and termination",
+  contribution_terms: "Contributions and idea ownership", expected_returns: "Expected returns",
+  investment_conditions: "Investment conditions", role_title: "Co-founder role", decision_rights: "Decision-making rights",
+  time_commitment: "Time commitment", vesting: "Vesting", exit_conditions: "Exit conditions", ownership_rights: "Ownership rights",
+  equity_conditions: "Equity conditions", services: "Services", deliverables: "Deliverables", timeline: "Timeline",
+  compensation_terms: "Compensation terms", compensation_amount: "Compensation amount", ip_ownership: "Ownership of the work",
 };
 
 export const describeChanges = (fields: unknown): string[] =>
@@ -256,20 +354,29 @@ export const describeChanges = (fields: unknown): string[] =>
 
 // One line per timeline entry.
 export const describeEvent = (e: EventItem, actor: string): string => {
+  const details = (e.details ?? null) as { changed?: unknown; reason?: unknown; method?: unknown } | null;
   switch (e.event) {
     case "created": return `${actor} accepted the proposal, which started this agreement`;
     case "terms_updated": {
-      const changed = describeChanges((e.details as { changed?: unknown } | null)?.changed);
+      const changed = describeChanges(details?.changed);
       return `${actor} changed the terms (now version ${e.version})${changed.length ? `: ${changed.join(", ")}` : ""}`;
     }
+    case "template_upgraded": return `The agreement moved to electronic signing (now version ${e.version}). Earlier signatures no longer count`;
+    case "reviewed": return `${actor} reviewed version ${e.version}`;
+    case "signed": return `${actor} signed version ${e.version} electronically`;
     case "confirmed": return `${actor} confirmed version ${e.version}`;
-    case "executed": return `Both parties confirmed version ${e.version}. The agreement is signed`;
+    case "executed": return details?.method === "typed_name_otp"
+      ? `Both parties signed version ${e.version}. The agreement is fully signed`
+      : `Both parties confirmed version ${e.version}. The agreement is signed`;
+    case "pdf_stored": return "The signed PDF was stored";
+    case "rejected": return `${actor} rejected the agreement${typeof details?.reason === "string" && details.reason ? `: "${details.reason}"` : ""}`;
+    case "expired": return "The agreement expired before both parties signed";
     case "cancelled": return `${actor} cancelled the agreement`;
     default: return `${actor}: ${e.event}`;
   }
 };
 
-// Agreements waiting on you first, then ones waiting on the other person, then signed (newest first), then cancelled.
+// Agreements waiting on you first, then ones waiting on the other person, then signed (newest first), then the rest.
 export const sortAgreements = (items: AgreementItem[], userId: string) => {
   const rank = (a: AgreementItem) => {
     if (a.status === "draft") return turnOf(a, userId) === "you" ? 0 : 1;
@@ -284,42 +391,25 @@ export const summarizeAgreements = (items: AgreementItem[], userId: string) => {
     needsYou: items.filter(a => turnOf(a, userId) === "you").length,
     waiting: items.filter(a => turnOf(a, userId) === "them").length,
     signedCount: signed.length,
-    signedAmount: signed.reduce((total, a) => total + Number(a.amount), 0),
+    signedAmount: signed.reduce((total, a) => total + Number(a.amount ?? 0), 0),
   };
+};
+
+// ---------- participations ----------
+
+// A participation is active only once its agreement is fully signed by both parties.
+export const isActiveParticipation = (a: Pick<AgreementItem, "status">) => a.status === "executed";
+
+// Active participations, counted by type, for the dashboards.
+export const countParticipations = (items: AgreementItem[]): Record<ParticipationType, number> => {
+  const counts: Record<ParticipationType, number> = { co_founder: 0, equity_holder: 0, investor: 0, contractor: 0 };
+  for (const a of items) if (isActiveParticipation(a)) counts[a.participationType] += 1;
+  return counts;
 };
 
 // ---------- loading and acting ----------
 
-type AgreementRow = {
-  id: string; proposal_id: string; idea_id: string; investor_id: string; entrepreneur_id: string; agreement_type: string; amount: number | string;
-  terms: Json; version: number; terms_hash: string; status: string; template_version: string; parties: Json | null;
-  executed_at: string | null; cancelled_at: string | null; created_at: string; updated_at: string;
-};
-
-const COLUMNS = "id, proposal_id, idea_id, investor_id, entrepreneur_id, agreement_type, amount, terms, version, terms_hash, status, template_version, parties, executed_at, cancelled_at, created_at, updated_at";
-const CONFIRMATION_COLUMNS = "id, agreement_id, user_id, party, version, terms_hash, name, email, ip_address, user_agent, confirmed_at";
-
-export const toTerms = (value: Json): AgreementTerms => {
-  const t = (value && typeof value === "object" && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
-  const str = (key: string) => (typeof t[key] === "string" ? (t[key] as string) : "");
-  const numeric = (key: string) => (typeof t[key] === "number" ? (t[key] as number) : undefined);
-  const schedule = Array.isArray(t.schedule) ? (t.schedule as Record<string, unknown>[]) : [];
-  return {
-    governing_law: str("governing_law"),
-    founder_responsibilities: str("founder_responsibilities"),
-    investor_responsibilities: str("investor_responsibilities"),
-    additional_terms: str("additional_terms"),
-    schedule: schedule.map(s => ({ due_date: String(s.due_date ?? ""), amount: Number(s.amount ?? 0), ...(typeof s.note === "string" && s.note ? { note: s.note } : {}) })),
-    equity_percent: numeric("equity_percent"),
-    interest_rate: numeric("interest_rate"),
-    term_months: numeric("term_months"),
-    repayment: typeof t.repayment === "string" ? (t.repayment as Repayment) : undefined,
-    arrangement_title: typeof t.arrangement_title === "string" ? t.arrangement_title : undefined,
-    arrangement_description: typeof t.arrangement_description === "string" ? t.arrangement_description : undefined,
-  };
-};
-
-type Snapshot = { name?: string | null; email?: string | null } | undefined;
+export { formatDay };
 
 async function hydrate(rows: AgreementRow[]): Promise<AgreementItem[]> {
   if (rows.length === 0) return [];
@@ -334,49 +424,29 @@ async function hydrate(rows: AgreementRow[]): Promise<AgreementItem[]> {
   if (failed) throw new Error(failed.message);
 
   const title = new Map((ideas.data ?? []).map(i => [i.id, i.title]));
-  const profile = new Map((profiles.data ?? []).map(p => [p.id, p]));
+  const profile = new Map(((profiles.data ?? []) as ProfileRow[]).map(p => [p.id, p]));
+  const signatures = (confirmations.data ?? []) as unknown as ConfirmationRow[];
 
-  return rows.map(row => {
-    const mine = (confirmations.data ?? []).filter(c => c.agreement_id === row.id);
-    const snapshot = (row.parties ?? {}) as { investor?: Snapshot; entrepreneur?: Snapshot };
-    // Names and emails come from what the document recorded when it was signed, else from the profile and the confirmations.
-    const party = (id: string, key: PartyKey): Party => {
-      const confirmed = mine.find(c => c.party === key);
-      const snap = snapshot[key];
-      return {
-        id,
-        name: displayName(snap?.name ?? profile.get(id)?.full_name),
-        email: snap?.email ?? confirmed?.email ?? null,
-        avatar: profile.get(id)?.avatar_url ?? null,
-      };
-    };
-    return {
-      id: row.id, proposalId: row.proposal_id, ideaId: row.idea_id, ideaTitle: title.get(row.idea_id) ?? null,
-      type: row.agreement_type as AgreementType, amount: Number(row.amount), terms: toTerms(row.terms), version: row.version,
-      hash: row.terms_hash, status: row.status as AgreementStatus, templateVersion: row.template_version,
-      executedAt: row.executed_at, cancelledAt: row.cancelled_at, createdAt: row.created_at, updatedAt: row.updated_at,
-      investor: party(row.investor_id, "investor"), founder: party(row.entrepreneur_id, "entrepreneur"),
-      confirmations: mine.map(c => ({
-        id: c.id, userId: c.user_id, party: c.party as PartyKey, version: c.version, hash: c.terms_hash, name: c.name, email: c.email,
-        ip: c.ip_address, userAgent: c.user_agent, confirmedAt: c.confirmed_at,
-      })),
-    };
-  });
+  return rows.map(row => toAgreementItem(row, {
+    ideaTitle: title.get(row.idea_id) ?? null,
+    profiles: profile,
+    confirmations: signatures.filter(c => c.agreement_id === row.id),
+  }));
 }
 
 // Row-level security means this only ever returns the signed-in person's own agreements.
 export async function fetchAgreements(): Promise<AgreementItem[]> {
-  const { data, error } = await supabase.from("agreements").select(COLUMNS).order("created_at", { ascending: false });
+  const { data, error } = await supabase.from("agreements").select(AGREEMENT_COLUMNS).order("created_at", { ascending: false });
   if (error) throw new Error(error.message);
-  return hydrate((data ?? []) as AgreementRow[]);
+  return hydrate((data ?? []) as unknown as AgreementRow[]);
 }
 
 export async function fetchAgreement(id: string): Promise<{ agreement: AgreementItem; events: EventItem[] } | null> {
-  const { data, error } = await supabase.from("agreements").select(COLUMNS).eq("id", id).maybeSingle();
+  const { data, error } = await supabase.from("agreements").select(AGREEMENT_COLUMNS).eq("id", id).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) return null;
   const [items, events] = await Promise.all([
-    hydrate([data as AgreementRow]),
+    hydrate([data as unknown as AgreementRow]),
     supabase.from("agreement_events").select("id, actor_id, event, version, details, created_at").eq("agreement_id", id).order("created_at", { ascending: true }),
   ]);
   if (events.error) throw new Error(events.error.message);
@@ -393,13 +463,92 @@ export async function saveTerms(id: string, form: TermsForm): Promise<number> {
   return data;
 }
 
-export async function confirmAgreement(id: string, version: number): Promise<"draft" | "executed"> {
-  const { data, error } = await supabase.rpc("confirm_agreement", { _agreement_id: id, _version: version });
+export async function cancelAgreement(id: string): Promise<void> {
+  const { error } = await supabase.rpc("cancel_agreement", { _agreement_id: id });
+  if (error) throw new Error(error.message);
+}
+
+// ---------- electronic signing ----------
+
+// Agreements nobody signed in time are closed the next time anyone looks (there is no scheduler). Best effort: a
+// failure here must never stop the page from loading.
+export async function expireOverdueAgreements(): Promise<void> {
+  try { await supabase.rpc("expire_overdue_agreements"); } catch { /* the pages still load */ }
+}
+
+// Says that this person opened and read this version. The database refuses to send a code, or accept a signature, without it.
+export async function recordReview(id: string, version: number): Promise<void> {
+  const { error } = await supabase.rpc("record_agreement_review", { _agreement_id: id, _version: version });
+  if (error) throw new Error(error.message);
+}
+
+export class SigningError extends Error {
+  constructor(message: string, readonly code?: string, readonly attemptsLeft?: number) {
+    super(message);
+  }
+}
+
+const failureFrom = async (error: unknown): Promise<SigningError> => {
+  const context = (error as { context?: unknown } | null)?.context;
+  if (context instanceof Response) {
+    try {
+      const body = await context.json();
+      if (typeof body?.error === "string") return new SigningError(body.error, typeof body.code === "string" ? body.code : undefined, typeof body.attempts_left === "number" ? body.attempts_left : undefined);
+    } catch { /* fall through */ }
+  }
+  return new SigningError("Something went wrong. Please try again.");
+};
+
+async function callSigningFunction<T>(body: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke("agreement-signing", { body });
+  if (error) throw await failureFrom(error);
+  return data as T;
+}
+
+export interface CodeSent { sentTo: string; expiresInSeconds: number; resendAfterSeconds: number }
+
+// Emails a one-time code to the address registered on the account. The code never comes back to the browser.
+export async function sendSigningCode(id: string, version: number): Promise<CodeSent> {
+  const data = await callSigningFunction<{ sent_to: string; expires_in: number; resend_after: number }>({ action: "send_code", agreement_id: id, version });
+  return { sentTo: data.sent_to, expiresInSeconds: data.expires_in, resendAfterSeconds: data.resend_after };
+}
+
+export async function verifySigningCode(id: string, version: number, code: string): Promise<void> {
+  await callSigningFunction<{ verified: true }>({ action: "verify_code", agreement_id: id, version, code });
+}
+
+// The last step: records the signature. The database checks the review, the verified email, the name and the consent again.
+export async function signAgreement(id: string, version: number, legalName: string, consent: boolean): Promise<"draft" | "executed"> {
+  const { data, error } = await supabase.rpc("sign_agreement", { _agreement_id: id, _version: version, _legal_name: legalName, _consent: consent });
   if (error) throw new Error(error.message);
   return data === "executed" ? "executed" : "draft";
 }
 
-export async function cancelAgreement(id: string): Promise<void> {
-  const { error } = await supabase.rpc("cancel_agreement", { _agreement_id: id });
+export async function rejectAgreement(id: string, reason: string): Promise<void> {
+  const { error } = await supabase.rpc("reject_agreement", { _agreement_id: id, _reason: reason.trim() });
   if (error) throw new Error(error.message);
+}
+
+// ---------- the signed PDF ----------
+
+export const SIGNED_BUCKET = "signed-agreements";
+
+// Makes (or finds) the stored signed PDF of a fully signed agreement. Safe to call again: it never replaces a stored file.
+export async function ensureSignedPdf(id: string): Promise<FinalPdf> {
+  const data = await callSigningFunction<{ path: string; sha256: string; created_at: string }>({ action: "finalize", agreement_id: id });
+  return { path: data.path, sha256: data.sha256, createdAt: data.created_at };
+}
+
+export const sha256Hex = async (blob: Blob) => {
+  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+};
+
+// Opens the stored file as the signed-in party (storage rules allow only the two parties) and checks it still
+// matches the fingerprint recorded when it was made.
+export async function downloadSignedPdf(file: FinalPdf): Promise<{ blob: Blob; intact: boolean }> {
+  const { data, error } = await supabase.storage.from(SIGNED_BUCKET).download(file.path);
+  if (error || !data) throw new Error("The signed PDF could not be opened. Please try again.");
+  const blob = new Blob([data], { type: "application/pdf" });
+  return { blob, intact: (await sha256Hex(blob)) === file.sha256 };
 }

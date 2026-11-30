@@ -8,6 +8,8 @@ import { Link } from "react-router-dom";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
+import { PresenterBadge } from "@/components/pitch/PresenterBadge";
+import { withCompanyNames } from "@/lib/presenter";
 
 const MyIdeas = () => {
   const { user } = useAuth();
@@ -17,7 +19,7 @@ const MyIdeas = () => {
   const load = async () => {
     if (!user) return;
     const { data } = await supabase.from("ideas").select("*").eq("user_id", user.id).order("created_at", { ascending: false });
-    setIdeas(data ?? []); setLoading(false);
+    setIdeas(await withCompanyNames(data ?? [])); setLoading(false);
   };
   useEffect(() => { load(); }, [user]);
 
@@ -56,6 +58,7 @@ const MyIdeas = () => {
                     <Link to={`/app/ideas/${i.id}`} className="font-display font-semibold hover:text-primary">{i.title}</Link>
                     <Badge variant="outline" className="text-[10px]">{i.status}</Badge>
                     <Badge variant="outline" className="text-[10px]">{i.stage}</Badge>
+                    {i.presenter_type && <PresenterBadge type={i.presenter_type} companyName={i.company_name} className="text-[10px]" />}
                   </div>
                   <p className="text-sm text-muted-foreground mt-1 line-clamp-1">{i.tagline ?? "—"}</p>
                   <div className="text-xs text-muted-foreground mt-2">Target: ${Number(i.funding_target).toLocaleString()} • Raised: ${Number(i.funding_raised).toLocaleString()}</div>

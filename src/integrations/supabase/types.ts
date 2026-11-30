@@ -17,12 +17,20 @@ export type Database = {
       agreement_confirmations: {
         Row: {
           agreement_id: string
+          challenge_id: string | null
           confirmed_at: string
+          consent_given: boolean
+          consent_text: string | null
           email: string | null
+          email_verified: boolean
+          email_verified_at: string | null
           id: string
           ip_address: string | null
           name: string | null
           party: string
+          reviewed_at: string | null
+          signature_method: string
+          signature_name: string | null
           terms_hash: string
           user_agent: string | null
           user_id: string
@@ -30,12 +38,20 @@ export type Database = {
         }
         Insert: {
           agreement_id: string
+          challenge_id?: string | null
           confirmed_at?: string
+          consent_given?: boolean
+          consent_text?: string | null
           email?: string | null
+          email_verified?: boolean
+          email_verified_at?: string | null
           id?: string
           ip_address?: string | null
           name?: string | null
           party: string
+          reviewed_at?: string | null
+          signature_method?: string
+          signature_name?: string | null
           terms_hash: string
           user_agent?: string | null
           user_id: string
@@ -43,12 +59,20 @@ export type Database = {
         }
         Update: {
           agreement_id?: string
+          challenge_id?: string | null
           confirmed_at?: string
+          consent_given?: boolean
+          consent_text?: string | null
           email?: string | null
+          email_verified?: boolean
+          email_verified_at?: string | null
           id?: string
           ip_address?: string | null
           name?: string | null
           party?: string
+          reviewed_at?: string | null
+          signature_method?: string
+          signature_name?: string | null
           terms_hash?: string
           user_agent?: string | null
           user_id?: string
@@ -57,6 +81,66 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "agreement_confirmations_agreement_id_fkey"
+            columns: ["agreement_id"]
+            isOneToOne: false
+            referencedRelation: "agreements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "agreement_confirmations_challenge"
+            columns: ["challenge_id"]
+            isOneToOne: false
+            referencedRelation: "agreement_email_challenges"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      agreement_email_challenges: {
+        Row: {
+          agreement_id: string
+          attempts: number
+          code_hash: string
+          consumed_at: string | null
+          created_at: string
+          email: string
+          expires_at: string
+          id: string
+          user_id: string
+          verified_at: string | null
+          version: number
+          voided_at: string | null
+        }
+        Insert: {
+          agreement_id: string
+          attempts?: number
+          code_hash: string
+          consumed_at?: string | null
+          created_at?: string
+          email: string
+          expires_at: string
+          id?: string
+          user_id: string
+          verified_at?: string | null
+          version: number
+          voided_at?: string | null
+        }
+        Update: {
+          agreement_id?: string
+          attempts?: number
+          code_hash?: string
+          consumed_at?: string | null
+          created_at?: string
+          email?: string
+          expires_at?: string
+          id?: string
+          user_id?: string
+          verified_at?: string | null
+          version?: number
+          voided_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "agreement_email_challenges_agreement_id_fkey"
             columns: ["agreement_id"]
             isOneToOne: false
             referencedRelation: "agreements"
@@ -105,16 +189,25 @@ export type Database = {
       agreements: {
         Row: {
           agreement_type: string
-          amount: number
+          amount: number | null
           cancelled_at: string | null
           created_at: string
           entrepreneur_id: string
           executed_at: string | null
+          expired_at: string | null
+          expires_at: string | null
+          final_pdf_at: string | null
+          final_pdf_path: string | null
+          final_pdf_sha256: string | null
           id: string
           idea_id: string
           investor_id: string
+          participation_type: Database["public"]["Enums"]["participation_type"]
           parties: Json | null
           proposal_id: string
+          rejected_at: string | null
+          rejected_by: string | null
+          rejection_reason: string | null
           status: string
           template_version: string
           terms: Json
@@ -124,16 +217,25 @@ export type Database = {
         }
         Insert: {
           agreement_type: string
-          amount: number
+          amount?: number | null
           cancelled_at?: string | null
           created_at?: string
           entrepreneur_id: string
           executed_at?: string | null
+          expired_at?: string | null
+          expires_at?: string | null
+          final_pdf_at?: string | null
+          final_pdf_path?: string | null
+          final_pdf_sha256?: string | null
           id?: string
           idea_id: string
           investor_id: string
+          participation_type?: Database["public"]["Enums"]["participation_type"]
           parties?: Json | null
           proposal_id: string
+          rejected_at?: string | null
+          rejected_by?: string | null
+          rejection_reason?: string | null
           status?: string
           template_version?: string
           terms: Json
@@ -143,16 +245,25 @@ export type Database = {
         }
         Update: {
           agreement_type?: string
-          amount?: number
+          amount?: number | null
           cancelled_at?: string | null
           created_at?: string
           entrepreneur_id?: string
           executed_at?: string | null
+          expired_at?: string | null
+          expires_at?: string | null
+          final_pdf_at?: string | null
+          final_pdf_path?: string | null
+          final_pdf_sha256?: string | null
           id?: string
           idea_id?: string
           investor_id?: string
+          participation_type?: Database["public"]["Enums"]["participation_type"]
           parties?: Json | null
           proposal_id?: string
+          rejected_at?: string | null
+          rejected_by?: string | null
+          rejection_reason?: string | null
           status?: string
           template_version?: string
           terms?: Json
@@ -176,6 +287,123 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      company_microsites: {
+        Row: {
+          achievements: Json
+          company_business_model: string | null
+          company_description: string | null
+          company_industry: string | null
+          company_logo_url: string | null
+          company_name: string
+          company_products: string | null
+          company_stage: Database["public"]["Enums"]["company_stage"] | null
+          company_website: string | null
+          created_at: string
+          founded_year: number | null
+          founding_team: Json
+          headquarters: string | null
+          id: string
+          is_published: boolean
+          linkedin_url: string | null
+          slug: string
+          tagline: string | null
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          achievements?: Json
+          company_business_model?: string | null
+          company_description?: string | null
+          company_industry?: string | null
+          company_logo_url?: string | null
+          company_name: string
+          company_products?: string | null
+          company_stage?: Database["public"]["Enums"]["company_stage"] | null
+          company_website?: string | null
+          created_at?: string
+          founded_year?: number | null
+          founding_team?: Json
+          headquarters?: string | null
+          id?: string
+          is_published?: boolean
+          linkedin_url?: string | null
+          slug: string
+          tagline?: string | null
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          achievements?: Json
+          company_business_model?: string | null
+          company_description?: string | null
+          company_industry?: string | null
+          company_logo_url?: string | null
+          company_name?: string
+          company_products?: string | null
+          company_stage?: Database["public"]["Enums"]["company_stage"] | null
+          company_website?: string | null
+          created_at?: string
+          founded_year?: number | null
+          founding_team?: Json
+          headquarters?: string | null
+          id?: string
+          is_published?: boolean
+          linkedin_url?: string | null
+          slug?: string
+          tagline?: string | null
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      entrepreneur_microsites: {
+        Row: {
+          achievements: Json
+          company_description: string | null
+          company_industry: string | null
+          company_role: string | null
+          created_at: string
+          education: Json
+          experience: Json
+          is_published: boolean
+          linkedin_url: string | null
+          skills: string[]
+          slug: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          achievements?: Json
+          company_description?: string | null
+          company_industry?: string | null
+          company_role?: string | null
+          created_at?: string
+          education?: Json
+          experience?: Json
+          is_published?: boolean
+          linkedin_url?: string | null
+          skills?: string[]
+          slug: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          achievements?: Json
+          company_description?: string | null
+          company_industry?: string | null
+          company_role?: string | null
+          created_at?: string
+          education?: Json
+          experience?: Json
+          is_published?: boolean
+          linkedin_url?: string | null
+          skills?: string[]
+          slug?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
       }
       favorites: {
         Row: {
@@ -201,6 +429,188 @@ export type Database = {
             foreignKeyName: "favorites_idea_id_fkey"
             columns: ["idea_id"]
             isOneToOne: false
+            referencedRelation: "ideas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      idea_contributions: {
+        Row: {
+          agreement_id: string | null
+          category: Database["public"]["Enums"]["contribution_category"]
+          contributed_on: string
+          contributor_id: string | null
+          contributor_name: string | null
+          contributor_role: string
+          created_at: string
+          description: string
+          id: string
+          idea_id: string
+          milestone_id: string | null
+          pitch_version: number | null
+          review_note: string | null
+          reviewed_at: string | null
+          reviewed_by: string | null
+          status: string
+          title: string
+          withdrawn_at: string | null
+        }
+        Insert: {
+          agreement_id?: string | null
+          category: Database["public"]["Enums"]["contribution_category"]
+          contributed_on?: string
+          contributor_id?: string | null
+          contributor_name?: string | null
+          contributor_role: string
+          created_at?: string
+          description: string
+          id?: string
+          idea_id: string
+          milestone_id?: string | null
+          pitch_version?: number | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status: string
+          title: string
+          withdrawn_at?: string | null
+        }
+        Update: {
+          agreement_id?: string | null
+          category?: Database["public"]["Enums"]["contribution_category"]
+          contributed_on?: string
+          contributor_id?: string | null
+          contributor_name?: string | null
+          contributor_role?: string
+          created_at?: string
+          description?: string
+          id?: string
+          idea_id?: string
+          milestone_id?: string | null
+          pitch_version?: number | null
+          review_note?: string | null
+          reviewed_at?: string | null
+          reviewed_by?: string | null
+          status?: string
+          title?: string
+          withdrawn_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "idea_contributions_idea_id_fkey"
+            columns: ["idea_id"]
+            isOneToOne: false
+            referencedRelation: "ideas"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "idea_contributions_agreement_id_fkey"
+            columns: ["agreement_id"]
+            isOneToOne: false
+            referencedRelation: "agreements"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "idea_contributions_milestone_id_fkey"
+            columns: ["milestone_id"]
+            isOneToOne: false
+            referencedRelation: "idea_milestones"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      idea_milestones: {
+        Row: {
+          closed_at: string | null
+          closed_by: string | null
+          closing_note: string | null
+          created_at: string
+          created_by: string | null
+          description: string | null
+          due_date: string | null
+          id: string
+          idea_id: string
+          kind: string
+          status: string
+          title: string
+        }
+        Insert: {
+          closed_at?: string | null
+          closed_by?: string | null
+          closing_note?: string | null
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          due_date?: string | null
+          id?: string
+          idea_id: string
+          kind?: string
+          status?: string
+          title: string
+        }
+        Update: {
+          closed_at?: string | null
+          closed_by?: string | null
+          closing_note?: string | null
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          due_date?: string | null
+          id?: string
+          idea_id?: string
+          kind?: string
+          status?: string
+          title?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "idea_milestones_idea_id_fkey"
+            columns: ["idea_id"]
+            isOneToOne: false
+            referencedRelation: "ideas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      idea_origin_records: {
+        Row: {
+          content_hash: string
+          creator_id: string | null
+          creator_name: string | null
+          idea_id: string
+          pitch_version: number
+          recorded_at: string
+          snapshot: Json
+          source: string
+          submitted_at: string
+        }
+        Insert: {
+          content_hash: string
+          creator_id?: string | null
+          creator_name?: string | null
+          idea_id: string
+          pitch_version: number
+          recorded_at?: string
+          snapshot: Json
+          source?: string
+          submitted_at: string
+        }
+        Update: {
+          content_hash?: string
+          creator_id?: string | null
+          creator_name?: string | null
+          idea_id?: string
+          pitch_version?: number
+          recorded_at?: string
+          snapshot?: Json
+          source?: string
+          submitted_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "idea_origin_records_idea_id_fkey"
+            columns: ["idea_id"]
+            isOneToOne: true
             referencedRelation: "ideas"
             referencedColumns: ["id"]
           },
@@ -237,6 +647,74 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: "idea_pitch_details_idea_id_fkey"
+            columns: ["idea_id"]
+            isOneToOne: true
+            referencedRelation: "ideas"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      idea_presenters: {
+        Row: {
+          achievements: Json
+          company_business_model: string | null
+          company_description: string | null
+          company_industry: string | null
+          company_logo_url: string | null
+          company_name: string | null
+          company_products: string | null
+          company_stage: Database["public"]["Enums"]["company_stage"] | null
+          company_website: string | null
+          created_at: string
+          education: Json
+          experience: Json
+          founding_team: Json
+          idea_id: string
+          intro: string | null
+          skills: string[]
+          updated_at: string
+        }
+        Insert: {
+          achievements?: Json
+          company_business_model?: string | null
+          company_description?: string | null
+          company_industry?: string | null
+          company_logo_url?: string | null
+          company_name?: string | null
+          company_products?: string | null
+          company_stage?: Database["public"]["Enums"]["company_stage"] | null
+          company_website?: string | null
+          created_at?: string
+          education?: Json
+          experience?: Json
+          founding_team?: Json
+          idea_id: string
+          intro?: string | null
+          skills?: string[]
+          updated_at?: string
+        }
+        Update: {
+          achievements?: Json
+          company_business_model?: string | null
+          company_description?: string | null
+          company_industry?: string | null
+          company_logo_url?: string | null
+          company_name?: string | null
+          company_products?: string | null
+          company_stage?: Database["public"]["Enums"]["company_stage"] | null
+          company_website?: string | null
+          created_at?: string
+          education?: Json
+          experience?: Json
+          founding_team?: Json
+          idea_id?: string
+          intro?: string | null
+          skills?: string[]
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "idea_presenters_idea_id_fkey"
             columns: ["idea_id"]
             isOneToOne: true
             referencedRelation: "ideas"
@@ -287,6 +765,7 @@ export type Database = {
           funding_target: number
           has_detailed_pitch: boolean
           id: string
+          presenter_type: Database["public"]["Enums"]["idea_presenter_type"]
           stage: Database["public"]["Enums"]["idea_stage"]
           status: Database["public"]["Enums"]["idea_status"]
           tagline: string | null
@@ -307,6 +786,7 @@ export type Database = {
           funding_target?: number
           has_detailed_pitch?: boolean
           id?: string
+          presenter_type?: Database["public"]["Enums"]["idea_presenter_type"]
           stage?: Database["public"]["Enums"]["idea_stage"]
           status?: Database["public"]["Enums"]["idea_status"]
           tagline?: string | null
@@ -327,6 +807,7 @@ export type Database = {
           funding_target?: number
           has_detailed_pitch?: boolean
           id?: string
+          presenter_type?: Database["public"]["Enums"]["idea_presenter_type"]
           stage?: Database["public"]["Enums"]["idea_stage"]
           status?: Database["public"]["Enums"]["idea_status"]
           tagline?: string | null
@@ -609,32 +1090,41 @@ export type Database = {
       }
       pitch_versions: {
         Row: {
+          change_note: string | null
           changed_fields: string[] | null
           content_hash: string
           created_at: string
           created_by: string | null
           id: string
           idea_id: string
+          is_major: boolean
+          noted_at: string | null
           snapshot: Json
           version: number
         }
         Insert: {
+          change_note?: string | null
           changed_fields?: string[] | null
           content_hash: string
           created_at?: string
           created_by?: string | null
           id?: string
           idea_id: string
+          is_major?: boolean
+          noted_at?: string | null
           snapshot: Json
           version: number
         }
         Update: {
+          change_note?: string | null
           changed_fields?: string[] | null
           content_hash?: string
           created_at?: string
           created_by?: string | null
           id?: string
           idea_id?: string
+          is_major?: boolean
+          noted_at?: string | null
           snapshot?: Json
           version?: number
         }
@@ -689,10 +1179,11 @@ export type Database = {
       }
       proposals: {
         Row: {
-          amount: number
+          amount: number | null
           counter_amount: number | null
           counter_equity: number | null
           counter_message: string | null
+          counter_terms: Json | null
           created_at: string
           entrepreneur_id: string
           equity: number | null
@@ -700,15 +1191,18 @@ export type Database = {
           idea_id: string
           investor_id: string
           message: string | null
+          participation_type: Database["public"]["Enums"]["participation_type"]
           responded_at: string | null
           status: Database["public"]["Enums"]["proposal_status"]
+          terms: Json
           updated_at: string
         }
         Insert: {
-          amount: number
+          amount?: number | null
           counter_amount?: number | null
           counter_equity?: number | null
           counter_message?: string | null
+          counter_terms?: Json | null
           created_at?: string
           entrepreneur_id: string
           equity?: number | null
@@ -716,15 +1210,18 @@ export type Database = {
           idea_id: string
           investor_id: string
           message?: string | null
+          participation_type?: Database["public"]["Enums"]["participation_type"]
           responded_at?: string | null
           status?: Database["public"]["Enums"]["proposal_status"]
+          terms?: Json
           updated_at?: string
         }
         Update: {
-          amount?: number
+          amount?: number | null
           counter_amount?: number | null
           counter_equity?: number | null
           counter_message?: string | null
+          counter_terms?: Json | null
           created_at?: string
           entrepreneur_id?: string
           equity?: number | null
@@ -732,8 +1229,10 @@ export type Database = {
           idea_id?: string
           investor_id?: string
           message?: string | null
+          participation_type?: Database["public"]["Enums"]["participation_type"]
           responded_at?: string | null
           status?: Database["public"]["Enums"]["proposal_status"]
+          terms?: Json
           updated_at?: string
         }
         Relationships: [
@@ -809,15 +1308,72 @@ export type Database = {
         Args: { _nda_version: string; _request_id: string }
         Returns: undefined
       }
+      add_idea_milestone: {
+        Args: { _description?: string | null; _due_date?: string | null; _idea_id: string; _kind: string; _title: string }
+        Returns: string
+      }
       add_my_role: {
         Args: { _role: Database["public"]["Enums"]["app_role"] }
         Returns: undefined
       }
+      can_view_idea_history: { Args: { _idea_id: string }; Returns: boolean }
+      close_idea_milestone: {
+        Args: { _milestone_id: string; _note?: string | null; _outcome: string }
+        Returns: undefined
+      }
+      get_idea_history: { Args: { _idea_id: string }; Returns: Json }
+      note_pitch_change: {
+        Args: { _after_version?: number | null; _idea_id: string; _major?: boolean; _note: string }
+        Returns: number | null
+      }
+      record_contribution: {
+        Args: {
+          _category: string
+          _contributed_on?: string | null
+          _description: string
+          _idea_id: string
+          _milestone_id?: string | null
+          _pitch_version?: number | null
+          _title: string
+        }
+        Returns: string
+      }
+      review_contribution: {
+        Args: { _contribution_id: string; _decision: string; _note?: string | null }
+        Returns: undefined
+      }
+      withdraw_contribution: { Args: { _contribution_id: string }; Returns: undefined }
+      begin_signing_challenge: {
+        Args: { _agreement: string; _code_hash: string; _user: string; _version: number }
+        Returns: { challenge_id: string; email: string; idea_title: string; signer_name: string }[]
+      }
       cancel_agreement: { Args: { _agreement_id: string }; Returns: undefined }
+      check_signing_challenge: {
+        Args: { _agreement: string; _code_hash: string; _user: string; _version: number }
+        Returns: Json
+      }
       confirm_agreement: {
         Args: { _agreement_id: string; _version: number }
         Returns: string
       }
+      expire_overdue_agreements: { Args: Record<PropertyKey, never>; Returns: number }
+      record_agreement_review: {
+        Args: { _agreement_id: string; _version: number }
+        Returns: undefined
+      }
+      record_final_pdf: {
+        Args: { _agreement: string; _path: string; _sha256: string }
+        Returns: undefined
+      }
+      reject_agreement: {
+        Args: { _agreement_id: string; _reason: string }
+        Returns: undefined
+      }
+      sign_agreement: {
+        Args: { _agreement_id: string; _consent: boolean; _legal_name: string; _version: number }
+        Returns: string
+      }
+      void_signing_challenge: { Args: { _challenge: string }; Returns: undefined }
       authorize_pitch_document: {
         Args: { _document_id: string }
         Returns: {
@@ -914,6 +1470,7 @@ export type Database = {
           _equity?: number
           _message?: string
           _proposal_id: string
+          _terms?: Json
         }
         Returns: undefined
       }
@@ -928,9 +1485,20 @@ export type Database = {
     }
     Enums: {
       app_role: "admin" | "entrepreneur" | "investor"
+      company_stage: "idea" | "startup" | "early_stage" | "established"
+      contribution_category:
+        | "business_strategy"
+        | "product_development"
+        | "technical"
+        | "marketing"
+        | "research_planning"
+        | "task_milestone"
+        | "other"
+      idea_presenter_type: "individual" | "company"
       idea_stage: "idea" | "prototype" | "mvp" | "early_revenue" | "scaling"
       idea_status: "draft" | "pending" | "published" | "archived" | "rejected"
       idea_visibility: "public" | "private" | "unlisted"
+      participation_type: "co_founder" | "equity_holder" | "investor" | "contractor"
       pitch_access_status: "pending" | "approved" | "rejected" | "revoked"
       proposal_status:
         | "pending"
@@ -1066,9 +1634,21 @@ export const Constants = {
   public: {
     Enums: {
       app_role: ["admin", "entrepreneur", "investor"],
+      company_stage: ["idea", "startup", "early_stage", "established"],
+      contribution_category: [
+        "business_strategy",
+        "product_development",
+        "technical",
+        "marketing",
+        "research_planning",
+        "task_milestone",
+        "other",
+      ],
+      idea_presenter_type: ["individual", "company"],
       idea_stage: ["idea", "prototype", "mvp", "early_revenue", "scaling"],
       idea_status: ["draft", "pending", "published", "archived", "rejected"],
       idea_visibility: ["public", "private", "unlisted"],
+      participation_type: ["co_founder", "equity_holder", "investor", "contractor"],
       pitch_access_status: ["pending", "approved", "rejected", "revoked"],
       proposal_status: [
         "pending",

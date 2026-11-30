@@ -11,13 +11,17 @@ import ResetPassword from "./pages/ResetPassword";
 import Explore from "./pages/Explore";
 import About from "./pages/About";
 import Pricing from "./pages/Pricing";
+import EntrepreneurMicrosite from "./pages/EntrepreneurMicrosite";
+import CompanyMicrosite from "./pages/CompanyMicrosite";
 import Dashboard from "./pages/app/Dashboard";
 import MyIdeas from "./pages/app/MyIdeas";
 import IdeaForm from "./pages/app/IdeaForm";
 import IdeaDetail from "./pages/app/IdeaDetail";
+import IdeaHistory from "./pages/app/IdeaHistory";
 import Discover from "./pages/app/Discover";
 import Saved from "./pages/app/Saved";
 import Profile from "./pages/app/Profile";
+import Microsite from "./pages/app/Microsite";
 import Messages from "./pages/app/Messages";
 import Portfolio from "./pages/app/Portfolio";
 import Analytics from "./pages/app/Analytics";
@@ -44,13 +48,19 @@ const App = () => (
             <Route path="/pricing" element={<Pricing />} />
 <Route path="/auth" element={<Auth />} />
             <Route path="/reset-password" element={<ResetPassword />} />
+            {/* Public: anyone can open a published entrepreneur microsite without signing in. */}
+            <Route path="/entrepreneurs/:slug" element={<EntrepreneurMicrosite />} />
+            {/* Public: each company an entrepreneur pitches for has its own page once it is published. */}
+            <Route path="/companies/:slug" element={<CompanyMicrosite />} />
 
             <Route path="/app" element={<RequireAuth><Dashboard /></RequireAuth>} />
             <Route path="/app/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+            <Route path="/app/microsite" element={<RequireAuth roles={["entrepreneur"]}><Microsite /></RequireAuth>} />
             <Route path="/app/ideas" element={<RequireAuth roles={["entrepreneur","admin"]}><MyIdeas /></RequireAuth>} />
             <Route path="/app/ideas/new" element={<RequireAuth roles={["entrepreneur","admin"]}><IdeaForm /></RequireAuth>} />
             <Route path="/app/ideas/:id/edit" element={<RequireAuth roles={["entrepreneur","admin"]}><IdeaForm /></RequireAuth>} />
             <Route path="/app/ideas/:id" element={<RequireAuth><IdeaDetail /></RequireAuth>} />
+            <Route path="/app/ideas/:id/history" element={<RequireAuth><IdeaHistory /></RequireAuth>} />
             <Route path="/app/discover" element={<RequireAuth><Discover /></RequireAuth>} />
             <Route path="/app/saved" element={<RequireAuth><Saved /></RequireAuth>} />
             <Route path="/app/access" element={<RequireAuth><Access /></RequireAuth>} />

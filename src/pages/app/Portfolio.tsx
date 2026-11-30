@@ -25,7 +25,9 @@ const Portfolio = () => {
       supabase.from("favorites").select("id", { count: "exact", head: true }).eq("user_id", userId),
     ]);
     if (mine.error) { setError(mine.error.message); setLoading(false); return; }
-    setProposals(mine.data.map(({ ideas, agreements, ...row }) => {
+    // The portfolio is about money put into startups. Co-founder and contractor proposals (and equity taken without
+    // a price) carry no amount, so they are left out here; they appear under Proposals and Active participations.
+    setProposals(mine.data.filter(row => row.amount != null).map(({ ideas, agreements, ...row }) => {
       const agreement = Array.isArray(agreements) ? agreements[0] : agreements;
       return {
         ...row,

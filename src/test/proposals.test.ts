@@ -8,7 +8,8 @@ import type { ProposalStatus } from "@/lib/portfolio";
 const person: Counterpart = { id: "p", name: "Priya Nair", avatar: null, headline: null, company: null };
 let n = 0;
 const item = (status: ProposalStatus, amount = 10000, createdAt = "2026-10-01T00:00:00Z"): ProposalItem => ({
-  id: `i${++n}`, status, amount, equity: null, message: null, counterAmount: null, counterEquity: null, counterMessage: null,
+  id: `i${++n}`, status, participationType: "investor", amount, equity: null, terms: {}, message: null,
+  counterAmount: null, counterEquity: null, counterTerms: null, counterMessage: null,
   createdAt, idea: { id: "a", title: "SkillSwap", category: null }, counterpart: person,
 });
 
