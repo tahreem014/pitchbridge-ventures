@@ -57,6 +57,7 @@ describe("idea view tracking", () => {
     state.user = null;
     renderPage();
     await screen.findByRole("heading", { name: "SkillSwap" });
-    expect(state.rpc).toEqual([]);
+    // (The founder's Verified badge lookup is the only other call, and it is not a view.)
+    expect(state.rpc.filter(([name]) => name === "record_idea_view")).toEqual([]);
   });
 });

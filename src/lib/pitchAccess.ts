@@ -1,21 +1,31 @@
 import { format } from "date-fns";
+import type { ParticipationType } from "@/lib/agreementCore";
 
-export type AccessStatus = "pending" | "approved" | "rejected" | "revoked";
+export type AccessStatus = "pending" | "approved" | "rejected" | "revoked" | "withdrawn";
 
-// Where an investor stands with one founder's detailed pitch.
-export type AccessState = "none" | "pending" | "needs_nda" | "granted" | "rejected" | "revoked";
+// Where an investor stands with one founder's detailed pitch. "countered" is an unlock request whose proposal the
+// founder answered with a counter-proposal: still locked, waiting for the participant.
+export type AccessState = "none" | "pending" | "countered" | "needs_nda" | "granted" | "rejected" | "revoked" | "withdrawn";
 
-// Access needs BOTH the founder's approval and the investor's acceptance of the confidentiality terms.
-export const accessState = (request: { status: AccessStatus; ndaAcceptedAt: string | null } | null): AccessState => {
+// Access needs BOTH the founder's approval and the investor's acceptance of the confidentiality terms. An unlock
+// request carries its NDA from the start, so its approval unlocks straight away; older requests still need the NDA after.
+export const accessState = (request: { status: AccessStatus; ndaAcceptedAt: string | null; proposalStatus?: string | null } | null): AccessState => {
   if (!request) return "none";
   if (request.status === "approved") return request.ndaAcceptedAt ? "granted" : "needs_nda";
+  if (request.status === "pending" && request.proposalStatus === "countered") return "countered";
   return request.status;
 };
 
-export const canRequestAccess = (state: AccessState) => state === "none" || state === "rejected" || state === "revoked";
+export const canRequestAccess = (state: AccessState) => state === "none" || state === "rejected" || state === "revoked" || state === "withdrawn";
 
 export const STATUS_LABELS: Record<AccessStatus, string> = {
-  pending: "Waiting for the founder", approved: "Approved", rejected: "Declined", revoked: "Access withdrawn",
+  pending: "Waiting for the founder", approved: "Approved", rejected: "Declined", revoked: "Access withdrawn", withdrawn: "Request withdrawn",
+};
+
+// The status shown to the participant for an unlock request.
+export const UNLOCK_STATUS_LABELS: Record<AccessState, string> = {
+  none: "Locked", pending: "Pending", countered: "Counter-proposal", needs_nda: "Accepted: accept the NDA", granted: "Accepted",
+  rejected: "Rejected", revoked: "Access withdrawn", withdrawn: "Withdrawn",
 };
 
 // The restricted sections of a pitch (the public part is the idea itself: title, category, summary, funding goal).
@@ -59,6 +69,8 @@ export interface AccessRequestItem {
   decidedAt: string | null;
   ndaAcceptedAt: string | null;
   person: AccessPerson;
+  // Set for an Unlock Idea request: its proposal is answered on the Proposals page, and this request follows it.
+  unlock?: { proposalId: string; participationType: ParticipationType; proposalStatus: string } | null;
 }
 
 // `detail` is the extra context an entry carries, such as the title of the document that was opened.
@@ -117,6 +129,7 @@ export const describeEvent = (event: string, investor: string, idea: string, det
     case "access_approved": return `You approved ${investor}'s request to read ${idea}`;
     case "access_rejected": return `You declined ${investor}'s request to read ${idea}`;
     case "access_revoked": return `You withdrew ${investor}'s access to ${idea}`;
+    case "access_withdrawn": return `${investor} withdrew their request to read ${idea}`;
     case "nda_accepted": return `${investor} accepted the confidentiality terms for ${idea}`;
     case "pitch_viewed": return `${investor} opened the detailed pitch of ${idea}`;
     case "document_viewed": return detail ? `${investor} opened the document "${detail}" of ${idea}` : `${investor} opened a supporting document of ${idea}`;

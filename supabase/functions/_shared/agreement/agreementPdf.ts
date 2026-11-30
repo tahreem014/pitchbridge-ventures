@@ -1,8 +1,9 @@
 import type { PDFFont, PDFPage } from "pdf-lib";
 import {
-  type AgreementItem, type ParticipationType, SIGNING_LABELS, TYPE_LABELS, confirmedNow, documentName, documentTitle, isElectronicTemplate, partyTitle, signingStatus,
+  type AgreementItem, type ParticipationType, SIGNING_LABELS, TYPE_LABELS, confirmedNow, documentName, documentTitle, hasOwnershipSection, isElectronicTemplate,
+  partyTitle, signingStatus,
 } from "./agreementCore.ts";
-import { DISCLAIMER, ESIGN_NOTICE, buildClauses } from "./agreementText.ts";
+import { DISCLAIMER, ESIGN_NOTICE, OWNERSHIP_PART, buildClauses, originCreatorName, originDate } from "./agreementText.ts";
 
 // "investment-agreement-shelfsense-v2.pdf", "contractor-agreement-shelfsense-v1-draft.pdf"
 export const pdfFileName = (a: Pick<AgreementItem, "ideaTitle" | "version" | "status"> & { participationType?: ParticipationType }) => {
@@ -159,18 +160,36 @@ export async function buildAgreementPdf(a: AgreementItem, now: Date = new Date()
       ["Project", a.ideaTitle ?? "Not available"],
       [participant, a.investor.email ? `${a.investor.name} (${a.investor.email})` : a.investor.name],
       ["Founder", a.founder.email ? `${a.founder.name} (${a.founder.email})` : a.founder.name],
+      ...(hasOwnershipSection(a.templateVersion) && a.terms.idea_origin
+        ? [["Original creator", `${originCreatorName(a, a.terms.idea_origin)}, submitted ${originDate(a.terms.idea_origin)}`]]
+        : []),
       ["Status", SIGNING_LABELS[signingStatus(a)]],
       ["Version and template", `Version ${a.version}, ${a.templateVersion}`],
     ],
     [120, contentWidth - 120],
   );
 
+  // The start of a named section: a tinted band with its title and what it is for.
+  const partBanner = (title: string, intro: string) => {
+    const introLines = wrap(intro, regular, 9, contentWidth - 20);
+    const height = 30 + introLines.length * 12.5;
+    ensure(height + 40); // keep the band together with the start of its first clause
+    y -= 6;
+    page.drawRectangle({ x: MARGIN, y: y - height, width: contentWidth, height, color: rgb(0.93, 0.95, 1), borderColor: rgb(0.55, 0.62, 0.85), borderWidth: 0.8 });
+    page.drawText(printable(bold, title.toUpperCase()), { x: MARGIN + 10, y: y - 18, size: 11, font: bold, color: ink });
+    introLines.forEach((row, i) => page.drawText(row, { x: MARGIN + 10, y: y - 32 - i * 12.5, size: 9, font: regular, color: muted }));
+    y -= height + 4;
+  };
+
   // ----- the clauses -----
+  let currentPart: string | undefined;
   buildClauses(a).forEach((clause, i) => {
+    if (clause.part && clause.part !== currentPart && clause.part === "ownership") partBanner(OWNERSHIP_PART.title, OWNERSHIP_PART.intro);
+    currentPart = clause.part;
     heading(`${i + 1}. ${clause.heading}`);
     clause.paragraphs.forEach(p => text(p));
     if (clause.table) {
-      const w = [34, 120, 110, contentWidth - 264];
+      const w = clause.table.widths ? clause.table.widths.map(share => share * contentWidth) : [34, 120, 110, contentWidth - 264];
       table(clause.table.head, clause.table.rows, w, clause.table.foot);
     }
   });

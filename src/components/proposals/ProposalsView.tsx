@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
-import { Check, CheckCircle2, ExternalLink, FileSignature, Hourglass, Inbox, MapPin, MessageSquare, Reply, Undo2, X } from "lucide-react";
+import { Check, CheckCircle2, ExternalLink, FileSignature, Hourglass, Inbox, KeyRound, MapPin, MessageSquare, Reply, Undo2, X } from "lucide-react";
 import { StatusBadge } from "@/components/agreements/AgreementBits";
 import { ParticipationBadge } from "@/components/proposals/ParticipationBadge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -95,6 +95,18 @@ const ProposalCard = ({ item, side, busy, onAction }: {
         </span>
         <span className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(item.createdAt), { addSuffix: true })}</span>
       </div>
+
+      {item.unlock && (
+        <div className="mt-3 flex items-start gap-2 rounded-xl bg-primary/5 px-4 py-2.5 text-xs" data-testid="unlock-request">
+          <KeyRound className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-primary" />
+          <span>
+            <span className="font-medium">Unlock request.</span>{" "}
+            {side === "founder"
+              ? "They accepted your confidentiality terms before sending it. Accepting (or their accepting your counter-proposal) also unlocks the detailed pitch for them; declining keeps it locked."
+              : "You accepted the confidentiality terms. The idea unlocks for you when this proposal is accepted."}
+          </span>
+        </div>
+      )}
 
       {details.length > 0 && <Terms rows={details} />}
 

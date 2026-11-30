@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { AppShell } from "@/components/AppShell";
 import { useAuth } from "@/hooks/useAuth";
@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { z } from "zod";
 import { Building2, Loader2, LockKeyhole, UserRound } from "lucide-react";
-import { DocumentsEditor } from "@/components/pitch/DocumentsEditor";
+import { MaterialsEditor, MaterialsEditorHandle } from "@/components/pitch/MaterialsEditor";
 import { PresenterEditor, PresenterTypePicker } from "@/components/pitch/PresenterEditor";
 import {
   EVIDENCE_NOTICE, MAX_SECTION_LENGTH, PITCH_SECTIONS, PitchDetails, emptyDetails, hasAnyDetails,
@@ -24,6 +24,12 @@ import { companyPath, syncCompanyPage } from "@/lib/companyMicrosite";
 import {
   emptyPresenter, PresenterForm, PresenterType, presenterPayload, presenterTypeOf, rowToPresenter, validatePresenter,
 } from "@/lib/presenter";
+import { useMyVerification } from "@/hooks/useIdentityVerification";
+import { useProfileCompletion } from "@/hooks/useProfileCompletion";
+import { IdentityNotice } from "@/components/identity/VerificationStatus";
+import { ProfileRequiredCard } from "@/components/profile/ProfileCompletionNotice";
+import { isPublishBlockedError, PUBLISH_BLOCKED_MESSAGE } from "@/lib/identityVerification";
+import { gapsFromError, profileLink } from "@/lib/profileCompletion";
 
 const CATEGORIES = ["AI / ML", "FinTech", "HealthTech", "ClimateTech", "SaaS", "Consumer", "Marketplace", "DeepTech", "Web3"];
 
@@ -69,6 +75,13 @@ const IdeaForm = () => {
   // When editing: an optional note on what changed, kept with the new version in the contribution history.
   const [changeNote, setChangeNote] = useState("");
   const [majorChange, setMajorChange] = useState(false);
+  // Supporting materials: on a new pitch the chosen files wait in the editor and are uploaded once the pitch exists.
+  const materials = useRef<MaterialsEditorHandle>(null);
+  const [materialsBusy, setMaterialsBusy] = useState(false);
+  // Publishing a new pitch needs the complete profile & identity form (identity pending or verified); the database
+  // enforces it too. Editing an existing pitch needs neither, so nothing is asked then.
+  const identity = useMyVerification();
+  const completion = useProfileCompletion(!editing);
 
   useEffect(() => {
     if (!editing) return;
@@ -140,7 +153,16 @@ const IdeaForm = () => {
       ideaId = created.data?.id ?? "";
       if (ideaId) setCreatedId(ideaId);
     }
-    if (failure) { setLoading(false); toast.error(failure.message); return; }
+    if (failure) {
+      setLoading(false);
+      if (isPublishBlockedError(failure)) {
+        const missing = gapsFromError(failure);
+        toast.error(PUBLISH_BLOCKED_MESSAGE, { action: { label: "Complete profile", onClick: () => navigate(profileLink(missing, "/app/ideas/new")) } });
+        void identity.reload();
+        void completion.reload();
+      } else toast.error(failure.message);
+      return;
+    }
 
     // The public presenter profile. Only the chosen type's fields are stored.
     const { error: presenterFailure } = await supabase.from("idea_presenters").upsert(presenterPayload(ideaId, presenterType, presenterToSave));
@@ -174,14 +196,24 @@ const IdeaForm = () => {
       ({ error: pitchFailure } = await supabase.from("idea_pitch_details").delete().eq("idea_id", ideaId));
     }
     if (!pitchFailure) setHadDetails(hasAnyDetails(details));
+
+    // Files still waiting in the editor go up now (on a new pitch they could not go earlier: they need its folder).
+    let materialsFailed = 0;
+    if (materials.current && materials.current.queuedCount() > 0) {
+      ({ failed: materialsFailed } = await materials.current.uploadQueued(ideaId));
+    }
     setLoading(false);
     // On a partial failure the form stays open with everything still typed in, so saving again finishes the job.
     const unsaved = [
       presenterFailure && { what: `the ${presenterType === "company" ? "company" : "presenter"} details`, why: presenterFailure.message },
       pitchFailure && { what: "the detailed pitch", why: pitchFailure.message },
+      materialsFailed > 0 && {
+        what: materialsFailed === 1 ? "one supporting file" : `${materialsFailed} supporting files`,
+        why: "see the message under each file, then press Upload",
+      },
     ].filter((u): u is { what: string; why: string } => !!u);
     if (unsaved.length) {
-      const verb = presenterFailure ? "were" : "was";
+      const verb = presenterFailure || unsaved.length > 1 || materialsFailed > 1 ? "were" : "was";
       toast.error(`The idea was saved, but ${unsaved.map(u => u.what).join(" and ")} ${verb} not: ${unsaved.map(u => u.why).join("; ")}`);
       return;
     }
@@ -205,9 +237,29 @@ const IdeaForm = () => {
     navigate("/app/ideas");
   };
 
+  // A new pitch waits for the profile check; while the profile & identity form is incomplete the form is replaced by
+  // what is still missing. If the check itself fails, the form is shown and the database still has the last word.
+  if (!editing && (completion.loading || identity.loading || (!completion.error && !completion.completion.complete))) {
+    return (
+      <AppShell title="New Idea">
+        <div className="p-6 md:p-8 max-w-3xl mx-auto animate-fade-in">
+          {completion.loading || identity.loading
+            ? <Card className="glass-card p-6 text-sm text-muted-foreground flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Checking your profile and identity verification…</Card>
+            : <ProfileRequiredCard missing={completion.completion.missing} verification={identity.verification} />}
+        </div>
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell title={editing ? "Edit Idea" : "New Idea"}>
       <div className="p-6 md:p-8 max-w-3xl mx-auto animate-fade-in">
+        {!editing && completion.error && (
+          <p className="mb-4 rounded-xl border border-warning/40 bg-warning/10 p-4 text-sm" role="note">
+            Your profile could not be checked just now. Publishing needs a complete profile and identity form; if anything is missing you will be told when you publish.
+          </p>
+        )}
+        {!editing && <IdentityNotice state={identity} className="mb-6" />}
         <Card className="glass-card p-6 md:p-8">
           <form onSubmit={submit} className="space-y-5">
             <div className="space-y-3">
@@ -325,11 +377,12 @@ const IdeaForm = () => {
                   />
                 </div>
               ))}
-              <DocumentsEditor ideaId={editing ? id! : null} userId={user?.id} />
               <p className="text-xs text-muted-foreground">
                 Each change is saved as a timestamped version you can see later. {EVIDENCE_NOTICE}
               </p>
             </div>
+
+            <MaterialsEditor ref={materials} ideaId={editing ? id! : createdId} userId={user?.id} onBusyChange={setMaterialsBusy} />
 
             {editing && user && ideaOwnerId === user.id && (
               <div className="space-y-3 rounded-xl border border-border p-4">
@@ -348,9 +401,9 @@ const IdeaForm = () => {
 
             <div className="flex justify-end gap-2 pt-4">
               <Button type="button" variant="outline" onClick={() => navigate(-1)}>Cancel</Button>
-              <Button type="submit" disabled={loading} className="bg-gradient-primary">
-                {loading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
-                {editing ? "Save changes" : "Publish pitch"}
+              <Button type="submit" disabled={loading || materialsBusy} className="bg-gradient-primary">
+                {(loading || materialsBusy) && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
+                {materialsBusy ? "Uploading files..." : editing ? "Save changes" : "Publish pitch"}
               </Button>
             </div>
           </form>

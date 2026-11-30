@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Heart, TrendingUp, Eye, ArrowUpRight } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { PresenterBadge } from "@/components/pitch/PresenterBadge";
+import { FounderVerifiedBadge } from "@/components/identity/VerifiedBadge";
 
 export interface IdeaCard {
   id: string;
@@ -19,6 +20,8 @@ export interface IdeaCard {
   // Individual or company pitch; the badge only shows when the list selected it.
   presenter_type?: string | null;
   company_name?: string | null;
+  // The founder; their Verified badge shows on the card once their identity is verified.
+  user_id?: string | null;
 }
 
 const stageColors: Record<string, string> = {
@@ -29,7 +32,8 @@ const stageColors: Record<string, string> = {
   scaling: "bg-gradient-accent text-white",
 };
 
-export const IdeaCardItem = ({ idea, onFav, isFav }: { idea: IdeaCard; onFav?: () => void; isFav?: boolean }) => {
+// founderId: for lists whose rows do not carry user_id (a microsite's ideas all belong to one founder).
+export const IdeaCardItem = ({ idea, onFav, isFav, founderId }: { idea: IdeaCard; onFav?: () => void; isFav?: boolean; founderId?: string | null }) => {
   const pct = idea.funding_target ? Math.min(100, (Number(idea.funding_raised) / Number(idea.funding_target)) * 100) : 0;
   return (
     <Card className="group overflow-hidden hover-lift glass-card border-border/60 flex flex-col">
@@ -58,7 +62,10 @@ export const IdeaCardItem = ({ idea, onFav, isFav }: { idea: IdeaCard; onFav?: (
           </div>
           <ArrowUpRight className="h-4 w-4 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0" />
         </div>
-        {idea.presenter_type && <div className="mt-2 min-w-0"><PresenterBadge type={idea.presenter_type} companyName={idea.company_name} className="text-[11px]" /></div>}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 min-w-0 empty:hidden">
+          {idea.presenter_type && <PresenterBadge type={idea.presenter_type} companyName={idea.company_name} className="text-[11px]" />}
+          <FounderVerifiedBadge userId={founderId ?? idea.user_id} label="Verified founder" />
+        </div>
         {idea.tagline && <p className="text-sm text-muted-foreground mt-2 line-clamp-2">{idea.tagline}</p>}
         <div className="mt-4 space-y-2">
           <div className="flex items-center justify-between text-xs">

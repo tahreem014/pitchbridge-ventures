@@ -1,6 +1,6 @@
 // Entry point: wires the real database and storage into the handler. See handler.ts for the logic.
 import { createClient } from "@supabase/supabase-js";
-import { BUCKET, handle, type AuthorizeResult, type AuthorizedDocument } from "./handler.ts";
+import { BUCKET, VIDEO_BUCKET, handle, type AuthorizeResult, type AuthorizedDocument } from "./handler.ts";
 
 const url = Deno.env.get("SUPABASE_URL")!;
 const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
@@ -32,4 +32,10 @@ async function download(path: string): Promise<Uint8Array | null> {
   return new Uint8Array(await data.arrayBuffer());
 }
 
-Deno.serve((req) => handle(req, { authorize, download, now: () => new Date() }));
+async function signVideo(path: string, expiresIn: number): Promise<string | null> {
+  const { data, error } = await admin.storage.from(VIDEO_BUCKET).createSignedUrl(path, expiresIn);
+  if (error || !data?.signedUrl) return null;
+  return data.signedUrl;
+}
+
+Deno.serve((req) => handle(req, { authorize, download, signVideo, now: () => new Date() }));

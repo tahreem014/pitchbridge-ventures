@@ -79,6 +79,19 @@ const confirmCopy = ({ item, action }: Confirm) => {
   }
 };
 
+// For an unlock request, say what the decision does to the participant's access as well.
+const unlockNote = ({ item, action }: Confirm) => {
+  if (!item.unlock) return "";
+  switch (action) {
+    case "accept": return " Because this is an unlock request, accepting also unlocks the detailed pitch and confidential materials for them; they have already accepted your confidentiality terms.";
+    case "decline": return " The idea stays locked for them.";
+    case "accept_counter": return " Accepting also unlocks the idea for you.";
+    case "withdraw": return " The idea stays locked.";
+  }
+};
+
+const copyWithUnlock = (c: Confirm) => { const base = confirmCopy(c); return { ...base, body: base.body + unlockNote(c) }; };
+
 const Proposals = () => {
   const { user, role } = useAuth();
   const userId = user?.id;
@@ -107,10 +120,18 @@ const Proposals = () => {
     const otherId = (row: { investor_id: string; entrepreneur_id: string }) => (side === "investor" ? row.entrepreneur_id : row.investor_id);
     const ids = [...new Set(data.map(otherId))];
     // The founder reviews the participant's public profile before answering.
-    const { data: people } = ids.length
-      ? await supabase.from("profiles").select("id, full_name, avatar_url, headline, company, bio, location, website").in("id", ids)
-      : { data: [] };
+    const proposalIds = data.map(row => row.id);
+    const [{ data: people }, { data: unlocks }] = await Promise.all([
+      ids.length
+        ? supabase.from("profiles").select("id, full_name, avatar_url, headline, company, bio, location, website").in("id", ids)
+        : Promise.resolve({ data: [] as never[] }),
+      // Which of these proposals came with an Unlock Idea request (row-level security shows both parties their own).
+      proposalIds.length
+        ? supabase.from("pitch_access_requests").select("proposal_id, status").in("proposal_id", proposalIds)
+        : Promise.resolve({ data: [] as never[] }),
+    ]);
     const byId = new Map((people ?? []).map(p => [p.id, p]));
+    const unlockOf = new Map((unlocks ?? []).filter(u => u.proposal_id).map(u => [u.proposal_id as string, { status: u.status as string }]));
 
     setItems(data.map(row => {
       const person = byId.get(otherId(row));
@@ -131,6 +152,7 @@ const Proposals = () => {
         createdAt: row.created_at,
         idea: idea ?? null,
         agreement: agreement ? { id: agreement.id, status: agreement.status as AgreementStatus } : null,
+        unlock: unlockOf.get(row.id) ?? null,
         counterpart: {
           id: otherId(row),
           name: displayName(person?.full_name),
@@ -185,7 +207,7 @@ const Proposals = () => {
     else setConfirm({ item, action });
   };
 
-  const copy = confirm ? confirmCopy(confirm) : null;
+  const copy = confirm ? copyWithUnlock(confirm) : null;
 
   return (
     <AppShell title="Proposals">

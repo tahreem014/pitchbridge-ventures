@@ -5,6 +5,7 @@ import {
   ArrowRight, Award, Briefcase, Building2, ExternalLink, GraduationCap, Lightbulb, Linkedin, Link2, MapPin, MessageSquare, Sparkles, UserRound,
 } from "lucide-react";
 import { IdeaCardItem } from "@/components/IdeaCardItem";
+import { FounderVerifiedBadge } from "@/components/identity/VerifiedBadge";
 import { PageSkeleton, PublicHeader, Section } from "@/components/microsite/PublicBits";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { CompanyLogo } from "@/components/pitch/PresenterProfile";
@@ -158,7 +159,10 @@ const EntrepreneurMicrosite = () => {
           </Avatar>
           <div className="min-w-0 flex-1">
             <Badge className="bg-white/10 text-white border border-white/20 hover:bg-white/10"><Sparkles className="h-3 w-3 mr-1" /> Entrepreneur</Badge>
-            <h1 className="mt-3 font-display text-3xl md:text-5xl font-bold text-white text-balance break-words">{name}</h1>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
+              <h1 className="font-display text-3xl md:text-5xl font-bold text-white text-balance break-words min-w-0">{name}</h1>
+              <FounderVerifiedBadge userId={site.user_id} tone="onDark" size="md" />
+            </div>
             {profile?.headline && <p className="mt-2 text-lg text-white/75 max-w-2xl">{profile.headline}</p>}
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-white/65">
               {companyLine && <span className="flex items-center gap-1.5"><Building2 className="h-3.5 w-3.5" /> {companyLine}</span>}
@@ -199,7 +203,7 @@ const EntrepreneurMicrosite = () => {
               <p className="text-sm text-muted-foreground">No published startup ideas yet.</p>
             ) : (
               <div className="grid sm:grid-cols-2 gap-5">
-                {ideas.map(idea => <IdeaCardItem key={idea.id} idea={idea} />)}
+                {ideas.map(idea => <IdeaCardItem key={idea.id} idea={idea} founderId={site.user_id} />)}
               </div>
             )}
             {ideas.length > 0 && !user && (

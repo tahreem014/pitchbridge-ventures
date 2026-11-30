@@ -7,6 +7,9 @@ import { Label } from "@/components/ui/label";
 import { Logo } from "@/components/Logo";
 import { useAuth } from "@/hooks/useAuth";
 import { forgetSignupRole, rememberSignupRole } from "@/lib/signupRole";
+import { forgetSignupConsent, rememberSignupConsent } from "@/lib/policyConsent";
+import { POLICY_PATHS, PolicyConsent, fullConsent, noConsent, signupConsentMetadata } from "@/lib/legal";
+import { PolicyConsentFields } from "@/components/legal/PolicyConsentFields";
 import { toast } from "sonner";
 import { Rocket, TrendingUp, Loader2, MailCheck } from "lucide-react";
 import { z } from "zod";
@@ -38,21 +41,35 @@ const Auth = () => {
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [checkEmail, setCheckEmail] = useState(false);
+  // Signup only: both documents must be accepted before an account is created.
+  const [consent, setConsent] = useState<PolicyConsent>(noConsent());
+  const [consentError, setConsentError] = useState(false);
 
   useEffect(() => { if (user) navigate("/app"); }, [user, navigate]);
   // Coming back here means a previous Google attempt was abandoned.
-  useEffect(() => { forgetSignupRole(); }, []);
+  useEffect(() => { forgetSignupRole(); forgetSignupConsent(); }, []);
+
+  // Returns false (and points at the boxes) when signing up without accepting both documents.
+  const consentGiven = () => {
+    if (mode !== "signup" || fullConsent(consent)) return true;
+    setConsentError(true);
+    toast.error("Please accept the Terms of Service and Privacy Policy to create your account");
+    document.getElementById("signup-consent")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return false;
+  };
 
   const handleGoogle = async () => {
+    if (!consentGiven()) return;
     setGoogleLoading(true);
-    // Only a sign-up carries a role choice; a plain sign-in must not touch roles.
-    if (mode === "signup") rememberSignupRole(role); else forgetSignupRole();
+    // Only a sign-up carries a role choice (and the accepted documents); a plain sign-in must not touch roles.
+    if (mode === "signup") { rememberSignupRole(role); rememberSignupConsent(); } else { forgetSignupRole(); forgetSignupConsent(); }
     const { error } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: { redirectTo: `${window.location.origin}/app` },
     });
     if (error) {
       forgetSignupRole();
+      forgetSignupConsent();
       setGoogleLoading(false);
       toast.error(error.message);
     }
@@ -72,6 +89,7 @@ const Auth = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!consentGiven()) return;
     const parsed = schema.safeParse({ email, password, fullName: mode === "signup" ? fullName : undefined });
     if (!parsed.success) {
       toast.error(parsed.error.errors[0]?.message ?? "Invalid input");
@@ -84,7 +102,8 @@ const Auth = () => {
           email, password,
           options: {
             emailRedirectTo: `${window.location.origin}/app`,
-            data: { full_name: fullName, role },
+            // The database records both acceptances (with its own timestamp) when the account is created.
+            data: { full_name: fullName, role, ...signupConsentMetadata() },
           },
         });
         if (error) throw error;
@@ -142,7 +161,11 @@ const Auth = () => {
             ))}
           </div>
         </div>
-        <div className="text-xs text-white/40">© PitchBridge</div>
+        <div className="flex flex-wrap items-center gap-x-4 text-xs text-white/40">
+          <span>© PitchBridge</span>
+          <Link to={POLICY_PATHS.terms_of_service} className="hover:text-white/80">Terms of Service</Link>
+          <Link to={POLICY_PATHS.privacy_policy} className="hover:text-white/80">Privacy Policy</Link>
+        </div>
       </div>
 
       {/* Right form */}
@@ -220,10 +243,22 @@ const Auth = () => {
                   </div>
                   <Input id="password" type="password" value={password} onChange={e => setPassword(e.target.value)} placeholder="••••••••" required />
                 </div>
+                {mode === "signup" && (
+                  <div id="signup-consent" className="rounded-xl border border-border bg-muted/30 p-3.5">
+                    <PolicyConsentFields value={consent} onChange={c => { setConsent(c); setConsentError(false); }} idPrefix="signup" showError={consentError} />
+                  </div>
+                )}
                 <Button type="submit" disabled={loading} className="w-full bg-gradient-primary hover:opacity-95 h-11">
                   {loading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
                   {mode === "signup" ? "Create account" : "Sign in"}
                 </Button>
+                {mode === "signin" && (
+                  <p className="text-center text-xs text-muted-foreground">
+                    By signing in you agree to our{" "}
+                    <Link to={POLICY_PATHS.terms_of_service} className="text-primary hover:underline">Terms of Service</Link> and{" "}
+                    <Link to={POLICY_PATHS.privacy_policy} className="text-primary hover:underline">Privacy Policy</Link>.
+                  </p>
+                )}
               </form>
 
               <div className="mt-6 text-sm text-center text-muted-foreground">
@@ -235,8 +270,10 @@ const Auth = () => {
               </div>
             </>
           )}
-          <div className="mt-6 text-center">
-            <Link to="/" className="text-xs text-muted-foreground hover:text-foreground">← Back to home</Link>
+          <div className="mt-6 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            <Link to="/" className="hover:text-foreground">← Back to home</Link>
+            <Link to={POLICY_PATHS.terms_of_service} className="hover:text-foreground hover:underline">Terms of Service</Link>
+            <Link to={POLICY_PATHS.privacy_policy} className="hover:text-foreground hover:underline">Privacy Policy</Link>
           </div>
         </div>
       </div>

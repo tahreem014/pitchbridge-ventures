@@ -1,12 +1,16 @@
-// Serves a restricted pitch document as a watermarked PDF.
+// Serves a restricted pitch document as a watermarked PDF, or a restricted pitch video as a short-lived link.
 //
-// An investor never receives the original file. This function (1) asks the database whether the caller may
-// open the document (approved access request AND accepted NDA), which also writes the audit-log entry,
+// An investor never receives the original document or image. This function (1) asks the database whether the caller
+// may open the file (approved access request AND accepted NDA), which also writes the audit-log entry,
 // (2) downloads the original with the service role, (3) stamps the caller's name and email on every page and
-// (4) returns only the stamped copy. The logic lives here, free of Deno globals, so tests can run it in Node.
+// (4) returns only the stamped copy. A video cannot be stamped, so after the same check it gets a signed link to the
+// video that expires after VIDEO_LINK_SECONDS; the app shows the viewer's name over the player.
+// The logic lives here, free of Deno globals, so tests can run it in Node.
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont } from "pdf-lib";
 
 export const BUCKET = "pitch-documents";
+export const VIDEO_BUCKET = "pitch-videos";
+export const VIDEO_LINK_SECONDS = 600;
 export const MAX_PAGES = 150;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -33,6 +37,8 @@ export interface Deps {
   authorize: (token: string, documentId: string) => Promise<AuthorizeResult>;
   /** Reads the original file with the service role. */
   download: (path: string) => Promise<Uint8Array | null>;
+  /** Makes a signed link to a video in the video bucket with the service role (null if it is missing). */
+  signVideo: (path: string, expiresIn: number) => Promise<string | null>;
   now: () => Date;
 }
 
@@ -153,6 +159,12 @@ export async function handle(req: Request, deps: Deps): Promise<Response> {
 
   const access = await deps.authorize(token, documentId);
   if (!("doc" in access)) return json(access.status, { error: access.message }); // "in" narrows the same way with or without strict mode
+
+  if (access.doc.mime_type.startsWith("video/")) {
+    const url = await deps.signVideo(access.doc.file_path, VIDEO_LINK_SECONDS);
+    if (!url) return json(404, { error: "The video is missing from storage. Ask the founder to upload it again." });
+    return json(200, { url, expires_in: VIDEO_LINK_SECONDS, viewer_name: access.doc.viewer_name ?? "", viewer_email: access.doc.viewer_email ?? "" });
+  }
 
   const original = await deps.download(access.doc.file_path);
   if (!original) return json(404, { error: "The file is missing from storage. Ask the founder to upload it again." });

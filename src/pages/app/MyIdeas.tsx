@@ -10,9 +10,10 @@ import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { PresenterBadge } from "@/components/pitch/PresenterBadge";
 import { withCompanyNames } from "@/lib/presenter";
+import { MyProfileNotice } from "@/components/profile/ProfileCompletionNotice";
 
 const MyIdeas = () => {
-  const { user } = useAuth();
+  const { user, role } = useAuth();
   const [ideas, setIdeas] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -39,6 +40,8 @@ const MyIdeas = () => {
           </div>
           <Link to="/app/ideas/new"><Button className="bg-gradient-accent shadow-glow"><Plus className="h-4 w-4 mr-1" /> New idea</Button></Link>
         </div>
+
+        {role === "entrepreneur" && <MyProfileNotice />}
 
         {loading ? <div className="text-muted-foreground">Loading…</div> : ideas.length === 0 ? (
           <Card className="glass-card p-12 text-center">

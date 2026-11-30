@@ -35,9 +35,13 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 // One stable object, like the real provider: a new object per render would re-trigger the page's data load forever.
-const auth = vi.hoisted(() => ({ user: { id: "11111111-1111-4111-8111-111111111111", email: "me@example.com" }, role: "entrepreneur" }));
+// The short profile (investor mode). The photo field is the same component in the entrepreneur form,
+// which has its own tests in EntrepreneurProfile.test.tsx.
+const auth = vi.hoisted(() => ({ user: { id: "11111111-1111-4111-8111-111111111111", email: "me@example.com" }, role: "investor" }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: any) => <div>{children}</div> }));
+// These tests are about the photo; the terms card has its own tests.
+vi.mock("@/components/legal/PolicyAcceptanceCard", () => ({ PolicyAcceptanceCard: () => null }));
 vi.mock("sonner", () => ({ toast }));
 // jsdom has no canvas, so the crop/resize step is replaced; everything around it is real.
 vi.mock("@/lib/avatar", async importOriginal => ({

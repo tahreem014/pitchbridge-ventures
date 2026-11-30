@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { PDFArray, PDFDocument, PDFRawStream, StandardFonts, decodePDFRawStream } from "pdf-lib";
 import {
   MAX_PAGES,
+  VIDEO_LINK_SECONDS,
   handle,
   stampDocument,
   type AuthorizeResult,
@@ -140,11 +141,13 @@ describe("handle", () => {
     const deps = {
       authorize: vi.fn(async (): Promise<AuthorizeResult> => ({ ok: true, doc: authorizedDoc() })),
       download: vi.fn(async () => original),
+      signVideo: vi.fn(async (path: string, seconds: number) => `https://x.supabase.co/storage/v1/object/sign/pitch-videos/${path}?token=t&expires=${seconds}`),
       now: () => NOW,
       ...over,
     };
-    return deps as Deps & { authorize: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn> };
+    return deps as Deps & { authorize: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn>; signVideo: ReturnType<typeof vi.fn> };
   };
+  const videoDoc = authorizedDoc({ file_path: "idea-folder/demo.mp4", mime_type: "video/mp4", title: "Demo" });
 
   it("answers the browser's preflight request", async () => {
     const res = await handle(new Request("https://example.test", { method: "OPTIONS" }), await makeDeps());
@@ -210,6 +213,35 @@ describe("handle", () => {
     // the storage path never leaks to the browser
     expect(Buffer.from(body).toString("latin1")).not.toContain("secret-original");
     expect(JSON.stringify([...res.headers])).not.toContain("secret-original");
+  });
+
+  it("gives a video as a link that expires, after the same access check, without downloading it", async () => {
+    const deps = await makeDeps({ authorize: vi.fn(async (): Promise<AuthorizeResult> => ({ ok: true, doc: videoDoc })) });
+    const res = await handle(request(), deps);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(deps.signVideo).toHaveBeenCalledWith("idea-folder/demo.mp4", VIDEO_LINK_SECONDS);
+    expect(VIDEO_LINK_SECONDS).toBe(600);
+    expect(deps.download).not.toHaveBeenCalled();
+    expect(await res.json()).toEqual({
+      url: `https://x.supabase.co/storage/v1/object/sign/pitch-videos/idea-folder/demo.mp4?token=t&expires=600`,
+      expires_in: 600, viewer_name: "Priya Nair", viewer_email: "priya.nair@demo.pitchbridge.test",
+    });
+  });
+
+  it("never makes a video link when access is denied", async () => {
+    const deps = await makeDeps({
+      authorize: vi.fn(async (): Promise<AuthorizeResult> => ({ ok: false, status: 403, message: "You do not have access to this document" })),
+    });
+    expect((await handle(request(), deps)).status).toBe(403);
+    expect(deps.signVideo).not.toHaveBeenCalled();
+  });
+
+  it("returns 404 when a video has gone missing", async () => {
+    const deps = await makeDeps({ authorize: vi.fn(async (): Promise<AuthorizeResult> => ({ ok: true, doc: videoDoc })), signVideo: vi.fn(async () => null) });
+    const res = await handle(request(), deps);
+    expect(res.status).toBe(404);
+    expect((await res.json()).error).toMatch(/video is missing/);
   });
 
   it("explains why a damaged file cannot be shown", async () => {

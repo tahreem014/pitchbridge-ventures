@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { ParticipationBadge } from "@/components/proposals/ParticipationBadge";
 import { Fingerprinted, PersonAvatar, SnapshotView } from "@/components/history/HistoryBits";
-import { IP_LABELS } from "@/lib/agreementCore";
+import { ipOwnershipLabel } from "@/lib/agreementCore";
 import type { HistoryParticipant, IdeaHistory, OriginRecord } from "@/lib/contributions";
 import { formatWhen } from "@/lib/pitchAccess";
 
@@ -94,7 +94,7 @@ const ParticipantRow = ({ p }: { p: HistoryParticipant }) => {
         {t && t.amount != null && <Term label="Money put into the startup" value={`$${t.amount.toLocaleString()}`} />}
         {t && <Term label="Ownership rights" value={t.ownershipRights} />}
         {t && <Term label="Decision-making rights" value={t.decisionRights} />}
-        {t && <Term label="Ownership of their work" value={t.ipOwnership ? IP_LABELS[t.ipOwnership] : null} />}
+        {t && <Term label="Ownership of their work" value={t.ipOwnership ? ipOwnershipLabel(t.ipOwnership, p.participationType) : null} />}
         {t && <Term label="Intellectual property terms" value={t.ipTerms} />}
         {t && <Term label="Contributions and idea ownership" value={t.contributionTerms} />}
       </dl>

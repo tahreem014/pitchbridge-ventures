@@ -1,18 +1,19 @@
 import {
-  type AgreementItem, type IpOwnership, type Party, REPAYMENT_LABELS, type Repayment, TEMPLATE_V1, TEMPLATE_V2, TEMPLATE_V3, TYPE_LABELS,
-  formatDay, formatExactMoney, impliedValuation, isElectronicTemplate, partyTitle,
+  type AgreementItem, type IdeaOrigin, type IpOwnership, type ParticipationType, type Party, REPAYMENT_LABELS, type Repayment, TEMPLATE_V1, TEMPLATE_V2,
+  TEMPLATE_V3, TEMPLATE_V4, TYPE_LABELS, formatDay, formatExactMoney, hasOwnershipSection, impliedValuation, isElectronicTemplate, partyTitle,
 } from "./agreementCore.ts";
 
 // The wording of the agreement. The on-screen preview and the PDF both read from here, so they always say the same thing.
 // It is a template for a student project: it has not been reviewed by a lawyer.
 //
-// Three templates exist, and an agreement keeps the wording of the template it was written on:
+// Four templates exist, and an agreement keeps the wording of the template it was written on:
 //   v1  click to confirm (investment only), kept word for word
 //   v2  electronic signatures (investment only), kept word for word
 //   v3  electronic signatures, with a separate document for each participation type (co-founder, equity holder,
-//       investor, contractor). Every new agreement uses it.
-export const TEMPLATE_VERSION = TEMPLATE_V3;
-export { TEMPLATE_V1, TEMPLATE_V2, TEMPLATE_V3 };
+//       investor, contractor), kept word for word
+//   v4  v3 plus the "Idea ownership and contribution protection" section. Every new agreement uses it.
+export const TEMPLATE_VERSION = TEMPLATE_V4;
+export { TEMPLATE_V1, TEMPLATE_V2, TEMPLATE_V3, TEMPLATE_V4 };
 
 export const DISCLAIMER =
   "This document was produced from a template by the PitchBridge platform for a student project. It has not been reviewed by a lawyer and may not be legally enforceable. " +
@@ -22,8 +23,19 @@ export const ESIGN_NOTICE =
   "These are electronic signatures recorded by PitchBridge: each signer typed their full legal name, agreed to sign electronically, and confirmed their registered email address with a one-time code. " +
   "They are not certificate-based digital signatures.";
 
-export interface ClauseTable { head: string[]; rows: string[][]; foot?: string[] }
-export interface Clause { heading: string; paragraphs: string[]; table?: ClauseTable }
+// `widths`: the share of the page width each column takes (they add up to 1). Without it, the payment schedule's columns.
+export interface ClauseTable { head: string[]; rows: string[][]; foot?: string[]; widths?: number[] }
+// `part`: the clause belongs to a named section that the page and the PDF show as one block.
+export interface Clause { heading: string; paragraphs: string[]; table?: ClauseTable; part?: "ownership" }
+
+// The section of a v4 agreement about who created the idea, who owns what and what each party contributes.
+export const OWNERSHIP_PART = {
+  title: "Idea ownership and contribution protection",
+  intro:
+    "These clauses record who originally created the idea, who owns what, and what each party contributes. Being the original creator " +
+    "and owning equity are different things, and contributing never transfers ownership by itself. Like the rest of this document, " +
+    "they come from a template and have not been reviewed by a lawyer.",
+};
 
 const TO_COMPLETE = "[to be completed]";
 
@@ -83,6 +95,156 @@ const scheduleClause = (a: AgreementItem, payer: string): Clause => {
   };
 };
 
+// ---------- template v4: idea ownership and contribution protection ----------
+
+// The creator's name as recorded; if the record has none, the name of the party who is that person.
+export const originCreatorName = (a: Pick<AgreementItem, "founder" | "investor">, o: IdeaOrigin) =>
+  o.creator_name?.trim()
+  || (o.creator_id && o.creator_id === a.founder.id ? a.founder.name : o.creator_id && o.creator_id === a.investor.id ? a.investor.name : "a PitchBridge member");
+
+export const originDate = (o: IdeaOrigin) => formatDay(o.submitted_at.slice(0, 10));
+
+const ORIGIN_SOURCE: Record<IdeaOrigin["source"], string> = {
+  submission: "These details come from the idea's original creator record, which PitchBridge made automatically when the idea was submitted and which nobody can change.",
+  backfill: "These details come from the idea's original creator record. The idea was submitted before PitchBridge kept these records, so the record was made later from the earliest saved version of the idea. Nobody can change it.",
+  idea: "These details come from the idea as it was first saved on PitchBridge.",
+};
+
+const NEW_WORK = (choice: IpOwnership, role: string, contractor: boolean): string => {
+  if (choice === "startup") {
+    return `Work, designs, documents, code and other materials that the ${role} creates for the Project under this agreement belong to the Project${contractor ? " once they have been paid for" : ""}. ` +
+      `The ${role} transfers to the Project the intellectual property rights in them and will sign any document reasonably needed to record this.`;
+  }
+  if (choice === "licensed") {
+    return `The ${role} keeps the intellectual property in the work, designs, documents, code and other materials they create under this agreement, ` +
+      "and gives the Project a permanent, worldwide, royalty-free licence to use, change and build on them for the Project.";
+  }
+  return `The ${role} keeps the intellectual property in the work, designs, documents, code and other materials they create under this agreement. ` +
+    "The Project may use them only for the purposes described in this agreement, unless the parties agree otherwise in writing.";
+};
+
+const investorRights = (a: AgreementItem, role: string, pct: string | null): string => {
+  if (a.type === "equity") return `The ${role}'s rights are ${pct ?? TO_COMPLETE} of the equity of the Project, in return for the investment.`;
+  if (a.type === "loan") return `The ${role}'s rights are repayment of the loan, with any agreed interest. A loan gives no equity or ownership in the Project.`;
+  return `The ${role}'s rights are those of the arrangement described in this agreement${a.terms.arrangement_title ? ` ("${a.terms.arrangement_title}")` : ""}. ` +
+    "It gives no equity or ownership in the Project unless the arrangement says so in plain words.";
+};
+
+// The six clauses of the section. They adapt to the participation type, and every choice comes from the agreed terms:
+// nothing (equity in particular) is assumed.
+const ownershipClauses = (a: AgreementItem): Clause[] => {
+  const t = a.terms;
+  const role = partyTitle(a);
+  const type: ParticipationType = a.participationType;
+  const o = t.idea_origin;
+  const creator = o ? originCreatorName(a, o) : TO_COMPLETE;
+  const creatorIsFounder = !!o?.creator_id && o.creator_id === a.founder.id;
+  const creatorRole = t.creator_role || TO_COMPLETE;
+  const pct = t.equity_percent != null ? `${t.equity_percent}%` : null;
+  const part = "ownership" as const;
+
+  const origin: Clause = o
+    ? {
+      part, heading: "Original idea creator",
+      paragraphs: [
+        `${creator} originally submitted the idea "${o.idea_title ?? a.ideaTitle ?? "to be named"}" on PitchBridge on ${originDate(o)} and is recorded as its original creator${creatorIsFounder ? ". They are the Founder under this agreement" : ""}.`,
+        ORIGIN_SOURCE[o.source],
+        "This agreement does not change that record. No later agreement, contribution, change of role or change of ownership can replace or remove the original creator.",
+        "Being the original creator of the idea is not the same as owning equity in the Project. Equity and other ownership exist only as written in a signed agreement.",
+      ],
+      table: {
+        head: ["Item", "Details"],
+        rows: [
+          ["Original creator", creator],
+          ["Original idea title", o.idea_title ?? a.ideaTitle ?? "Not recorded"],
+          ["Original submission date", originDate(o)],
+          ["Creator's role in the startup", creatorRole],
+          ["Recorded by PitchBridge", o.pitch_version != null ? `Pitch version ${o.pitch_version}${o.content_hash ? `, fingerprint ${o.content_hash}` : ""}` : "From the idea as first saved"],
+        ],
+        widths: [0.34, 0.66],
+      },
+    }
+    : { part, heading: "Original idea creator", paragraphs: [`The original creator of the idea is ${TO_COMPLETE}. Their role in the Project is: ${creatorRole}.`] };
+
+  const mode = t.existing_ip ?? "retained";
+  const details = t.existing_ip_details ? paragraphsOf(t.existing_ip_details) : [TO_COMPLETE];
+  const existing = [
+    "The original idea, and all intellectual property that existed before this agreement (including the pitch, business plan, documents, designs, code, names, logos and other materials), " +
+    "stay with whoever owned them before this agreement: the original creator, or the Project if the original creator had already transferred them to it.",
+    `Signing this agreement or taking part in the Project does not by itself give the ${role} any ownership of, or rights in, the original idea or that existing intellectual property.`,
+  ];
+  if (mode === "retained") {
+    existing.push(`This agreement does not transfer or license any of that existing intellectual property. The ${role} may use it only as needed to carry out this agreement, and only while this agreement is in force.`);
+  } else if (mode === "licensed") {
+    existing.push(`The ${role} receives a licence to use that existing intellectual property on the following terms:`, ...details,
+      "A licence is permission to use. It does not transfer ownership, and it ends when this agreement ends unless the terms above say otherwise.");
+  } else {
+    existing.push("The following existing intellectual property is transferred under this agreement:", ...details,
+      "Nothing else is transferred. A transfer of intellectual property does not change who is recorded as the original creator of the idea.");
+  }
+
+  const rights: Record<ParticipationType, string[]> = {
+    co_founder: [
+      "The original creator keeps the rights described above: the record of creating the idea, and the original idea and the existing intellectual property, except for anything this agreement expressly licenses or transfers.",
+      `The ${role}'s rights in the Project are those set out in this agreement: the role of ${t.role_title || TO_COMPLETE}, the decision-making rights described in it, and ${pct ? `${pct} of the equity of the Project${t.vesting ? `, vesting as follows: ${t.vesting}` : ""}` : "no equity"}.`,
+      `Becoming a co-founder does not make the ${role} an owner or co-creator of the original idea.`,
+    ],
+    equity_holder: [
+      `The ${role}'s rights are ${pct ?? TO_COMPLETE} of the equity of the Project, with the ownership rights described in this agreement${a.amount != null ? `, in return for ${formatExactMoney(a.amount)}` : ", for no price"}.`,
+      `Equity is a share in the Project. It is not ownership of the original idea or of the Project's intellectual property, and it does not give the ${role} the right to use, license or transfer that intellectual property.`,
+    ],
+    investor: [
+      investorRights(a, role, pct),
+      `The ${role} receives no ownership of the original idea and no rights in the Project's intellectual property, unless they are written expressly in this agreement.`,
+    ],
+    contractor: [
+      `The ${role} provides the services and deliverables described in this agreement and is paid as set out in it. The ${role} receives no equity, ownership or share of profits in the Project, and no rights in the original idea.`,
+      `Who owns the deliverables, and how each party may use them, is set out in "Ownership of new work". Work outside the agreed services is not covered unless the parties sign a new version of this agreement.`,
+    ],
+  };
+
+  const founderRole = creatorIsFounder && t.creator_role && t.creator_role.trim().toLowerCase() !== "founder" ? `the Founder (${t.creator_role})` : "the Founder";
+  const participantRole = type === "co_founder" ? `${role} (${t.role_title || TO_COMPLETE})` : role;
+  const contributions = [
+    `Roles in the Project: ${a.founder.name} is ${founderRole}, and ${a.investor.name} is the ${participantRole}. Each party's agreed responsibilities are set out in ` +
+    `"Responsibilities of the Founder" and "${type === "co_founder" ? "Role and responsibilities" : `Responsibilities of the ${role}`}".`,
+    `The ${role} is expected to contribute:`,
+    ...(t.expected_contributions ? paragraphsOf(t.expected_contributions) : [TO_COMPLETE]),
+    pct
+      ? `Ownership or equity: the ${role} receives ${pct} of the equity of the Project, as set out in this agreement.`
+      : `Ownership or equity: this agreement gives the ${role} no equity or other ownership in the Project.`,
+    "Contributions that either party records in the idea's contribution history on PitchBridge are evidence of the work each of them did. Recording, acknowledging or approving a contribution " +
+    "does not by itself give or transfer any ownership, equity or intellectual property, and contributions beyond what this agreement describes give no extra rights.",
+    ...(t.contribution_terms
+      ? ["Future contributions will be handled as follows:", ...paragraphsOf(t.contribution_terms)]
+      : ["Future contributions are recorded in the same way. If they are to lead to more equity, payment or other rights, the parties must agree this in a new version of this agreement or in a new agreement."]),
+  ];
+
+  return [
+    origin,
+    { part, heading: "The original idea and existing intellectual property", paragraphs: existing },
+    {
+      part, heading: "Ownership of new work",
+      paragraphs: [
+        NEW_WORK(t.ip_ownership ?? "startup", role, type === "contractor"),
+        "Each party keeps the tools, know-how and materials it owned before this agreement.",
+        ...(t.ip_terms ? paragraphsOf(t.ip_terms) : []),
+      ],
+    },
+    { part, heading: `Rights of the ${role}`, paragraphs: rights[type] },
+    { part, heading: "Contributions", paragraphs: contributions },
+    {
+      part, heading: "Changes to ownership and usage rights",
+      paragraphs: [
+        "Ownership, equity, intellectual property and usage rights under this agreement can change only through a new version of this agreement, or a new agreement, that every affected party " +
+        "reads and signs on PitchBridge. Changing any of these terms makes a new version, and signatures on earlier versions do not count for it.",
+        "Nothing changes automatically. Time spent, contributions made, a change of role, further investment or the end of this agreement do not change who owns what, unless this agreement says so in plain words.",
+        ...(t.ownership_change_terms ? ["The parties have also agreed these conditions:", ...paragraphsOf(t.ownership_change_terms)] : []),
+      ],
+    },
+  ];
+};
+
 const CONTRACTOR_IP: Record<IpOwnership, string> = {
   startup: "All work the Contractor creates for the Project under this agreement, including the deliverables, belongs to the Project once it has been paid for. The Contractor transfers to the Project all intellectual property rights in that work and will sign any document reasonably needed to record this.",
   licensed: "The Contractor keeps the intellectual property in the work it creates under this agreement and gives the Project a permanent, worldwide, royalty-free licence to use, change and build on that work for the Project.",
@@ -98,6 +260,7 @@ const roleClauses = (a: AgreementItem): Clause[] => {
   const type = a.participationType;
   const pct = t.equity_percent != null ? `${t.equity_percent}%` : TO_COMPLETE;
   const hasMoney = a.amount != null || (type === "contractor" && t.compensation_amount != null);
+  const v4 = hasOwnershipSection(a.templateVersion);
   const clauses: Clause[] = [];
 
   const intro: Record<typeof type, string> = {
@@ -111,6 +274,9 @@ const roleClauses = (a: AgreementItem): Clause[] => {
     paragraphs: [
       `This agreement is between ${who(a.founder)}, the "Founder", and ${who(a.investor)}, the "${role}", about the project "${a.ideaTitle ?? "to be named"}" (the "Project").`,
       intro[type],
+      ...(v4 && t.idea_origin
+        ? [`The idea behind the Project was originally submitted by ${originCreatorName(a, t.idea_origin)}. The section "${OWNERSHIP_PART.title}" below records this, and what each party owns and contributes.`]
+        : []),
       ...(hasMoney ? ["All amounts are in US dollars."] : []),
     ],
   });
@@ -170,23 +336,9 @@ const roleClauses = (a: AgreementItem): Clause[] => {
   clauses.push({ heading: "Responsibilities of the Founder", paragraphs: [t.founder_responsibilities || TO_COMPLETE] });
   if (type !== "co_founder") clauses.push({ heading: `Responsibilities of the ${role}`, paragraphs: [t.investor_responsibilities || TO_COMPLETE] });
 
-  const ip = type === "contractor"
-    ? [CONTRACTOR_IP[t.ip_ownership ?? "startup"], `Each party keeps the tools, know-how and materials it owned before this agreement.`]
-    : type === "co_founder"
-      ? [`Intellectual property that the ${role} creates for the Project while this agreement is in force belongs to the Project. Each party keeps the intellectual property it owned before this agreement.`]
-      : [`The Project's intellectual property stays with the Project. This agreement gives the ${role} no rights in it, other than those that come with any equity held under this agreement.`];
-  clauses.push({ heading: "Intellectual property", paragraphs: [...ip, ...(t.ip_terms ? paragraphsOf(t.ip_terms) : [])] });
-
-  // Only when the parties wrote contribution terms, so agreements without them read exactly as before.
-  if (t.contribution_terms) {
-    clauses.push({
-      heading: "Contributions and idea ownership",
-      paragraphs: [
-        `The Founder remains recorded on PitchBridge as the original creator of the idea behind the Project. Contributions that either party records on PitchBridge are evidence of the work each of them did. Recording or acknowledging a contribution does not by itself give or transfer any ownership, equity or intellectual property; only this agreement, or another agreement signed by both parties, can do that.`,
-        ...paragraphsOf(t.contribution_terms),
-      ],
-    });
-  }
+  // v4: the ownership section replaces the v3 "Intellectual property" and "Contributions and idea ownership" clauses.
+  if (v4) clauses.push(...ownershipClauses(a));
+  else clauses.push(...v3OwnershipClauses(a, role));
 
   clauses.push({
     heading: "Confidentiality",
@@ -217,8 +369,34 @@ const roleClauses = (a: AgreementItem): Clause[] => {
   return clauses;
 };
 
+// The v3 intellectual property and contribution clauses, word for word.
+const v3OwnershipClauses = (a: AgreementItem, role: string): Clause[] => {
+  const t = a.terms;
+  const type = a.participationType;
+  const clauses: Clause[] = [];
+  const ip = type === "contractor"
+    ? [CONTRACTOR_IP[t.ip_ownership ?? "startup"], `Each party keeps the tools, know-how and materials it owned before this agreement.`]
+    : type === "co_founder"
+      ? [`Intellectual property that the ${role} creates for the Project while this agreement is in force belongs to the Project. Each party keeps the intellectual property it owned before this agreement.`]
+      : [`The Project's intellectual property stays with the Project. This agreement gives the ${role} no rights in it, other than those that come with any equity held under this agreement.`];
+  clauses.push({ heading: "Intellectual property", paragraphs: [...ip, ...(t.ip_terms ? paragraphsOf(t.ip_terms) : [])] });
+
+  // Only when the parties wrote contribution terms, so agreements without them read exactly as before.
+  if (t.contribution_terms) {
+    clauses.push({
+      heading: "Contributions and idea ownership",
+      paragraphs: [
+        `The Founder remains recorded on PitchBridge as the original creator of the idea behind the Project. Contributions that either party records on PitchBridge are evidence of the work each of them did. Recording or acknowledging a contribution does not by itself give or transfer any ownership, equity or intellectual property; only this agreement, or another agreement signed by both parties, can do that.`,
+        ...paragraphsOf(t.contribution_terms),
+      ],
+    });
+  }
+
+  return clauses;
+};
+
 export const buildClauses = (a: AgreementItem): Clause[] => {
-  if (a.templateVersion === TEMPLATE_V3) return roleClauses(a);
+  if (a.templateVersion === TEMPLATE_V3 || a.templateVersion === TEMPLATE_V4) return roleClauses(a);
   const t = a.terms;
   const schedule = t.schedule ?? [];
   const total = schedule.reduce((sum, s) => sum + Number(s.amount), 0);

@@ -5,6 +5,7 @@ import {
   ArrowRight, Award, Boxes, Building2, CalendarDays, ExternalLink, Lightbulb, Linkedin, Link2, MapPin, MessageSquare, TrendingUp, Users,
 } from "lucide-react";
 import { IdeaCardItem } from "@/components/IdeaCardItem";
+import { FounderVerifiedBadge } from "@/components/identity/VerifiedBadge";
 import { PageSkeleton, PublicHeader, Section } from "@/components/microsite/PublicBits";
 import { usePageMeta } from "@/hooks/usePageMeta";
 import { CompanyLogo } from "@/components/pitch/PresenterProfile";
@@ -159,7 +160,7 @@ const CompanyMicrosite = () => {
               <p className="text-sm text-muted-foreground">No published startup ideas from {name} yet.</p>
             ) : (
               <div className="grid sm:grid-cols-2 gap-5">
-                {ideas.map(idea => <IdeaCardItem key={idea.id} idea={idea} />)}
+                {ideas.map(idea => <IdeaCardItem key={idea.id} idea={idea} founderId={page.user_id} />)}
               </div>
             )}
             {ideas.length > 0 && !user && (
@@ -210,7 +211,10 @@ const CompanyMicrosite = () => {
                 <AvatarFallback className="bg-gradient-primary text-white">{initialsOf(repName)}</AvatarFallback>
               </Avatar>
               <div className="min-w-0">
-                <div className="font-semibold break-words">{repName}</div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold break-words">{repName}</span>
+                  <FounderVerifiedBadge userId={page.user_id} />
+                </div>
                 {representative?.headline && <div className="text-xs text-muted-foreground">{representative.headline}</div>}
               </div>
             </div>

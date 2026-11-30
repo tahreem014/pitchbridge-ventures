@@ -1,8 +1,9 @@
 import { Link } from "react-router-dom";
 import { formatDistanceToNow } from "date-fns";
 import {
-  CheckCircle2, Clock, Eye, FileText, History, Inbox, LockKeyhole, ShieldCheck, Undo2, UserCheck, X,
+  CheckCircle2, Clock, Eye, FileText, History, Inbox, KeyRound, LockKeyhole, Repeat2, ShieldCheck, Undo2, UserCheck, X,
 } from "lucide-react";
+import { ParticipationBadge } from "@/components/proposals/ParticipationBadge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,8 +17,21 @@ import {
 } from "@/lib/pitchAccess";
 
 const STATUS_COLORS = {
-  pending: "hsl(38 92% 50%)", approved: "hsl(158 75% 36%)", rejected: "hsl(0 72% 51%)", revoked: "hsl(220 9% 60%)",
+  pending: "hsl(38 92% 50%)", approved: "hsl(158 75% 36%)", rejected: "hsl(0 72% 51%)", revoked: "hsl(220 9% 60%)", withdrawn: "hsl(220 9% 60%)",
 } as const;
+
+// An unlock request: the participation type, and where its proposal is answered.
+const UnlockLine = ({ request, side }: { request: AccessRequestItem; side: "founder" | "investor" }) => {
+  if (!request.unlock) return null;
+  const countered = request.status === "pending" && request.unlock.proposalStatus === "countered";
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <ParticipationBadge type={request.unlock.participationType} />
+      <span className="inline-flex items-center gap-1"><KeyRound className="h-3 w-3" /> Unlock request, confidentiality terms accepted {request.ndaAcceptedAt ? formatWhen(request.ndaAcceptedAt) : "before sending"}</span>
+      {countered && <span className="inline-flex items-center gap-1 font-medium text-foreground"><Repeat2 className="h-3 w-3" /> {side === "founder" ? "Your counter-proposal is waiting for them" : "The founder sent a counter-proposal"}</span>}
+    </div>
+  );
+};
 
 const Person = ({ person }: { person: AccessRequestItem["person"] }) => {
   const subtitle = [person.headline, person.company].filter(Boolean).join(" · ");
@@ -115,7 +129,7 @@ export const FounderAccessView = ({
       ) : tab === "requests" ? (
         requests.length === 0 ? (
           <EmptyCard title="No access requests yet"
-            body="When an investor asks to read the detailed pitch of one of your ideas, you can approve or decline it here. Add a detailed pitch to an idea first so there is something to protect." />
+            body="When a participant asks to unlock one of your ideas, it appears here and on the Proposals page, where you accept, decline or counter it. Add a detailed pitch to an idea first so there is something to protect." />
         ) : (
           <div className="space-y-4">
             {sortRequests(requests).map(r => (
@@ -130,6 +144,7 @@ export const FounderAccessView = ({
                   <span className="text-xs text-muted-foreground">requested {formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}</span>
                 </div>
                 {r.message && <blockquote className="mt-3 rounded-xl bg-muted/60 px-4 py-3 text-sm text-muted-foreground">&ldquo;{r.message}&rdquo;</blockquote>}
+                <UnlockLine request={r} side="founder" />
 
                 {r.status === "approved" && (
                   <p className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
@@ -140,7 +155,10 @@ export const FounderAccessView = ({
                 )}
 
                 <div className="mt-4 flex flex-wrap items-center gap-2">
-                  {r.status === "pending" && <>
+                  {r.status === "pending" && r.unlock && (
+                    <Link to="/app/proposals"><Button size="sm" className="bg-gradient-primary"><KeyRound className="mr-1.5 h-3.5 w-3.5" /> Review the proposed terms</Button></Link>
+                  )}
+                  {r.status === "pending" && !r.unlock && <>
                     <Button size="sm" className="bg-gradient-primary" disabled={busyId === r.id} onClick={() => onDecide(r, "approve")}>
                       <CheckCircle2 className="mr-1.5 h-3.5 w-3.5" /> Approve
                     </Button>
@@ -235,7 +253,7 @@ export const InvestorAccessView = ({ requests, loading = false, error = null, on
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-accent"><LockKeyhole className="h-6 w-6 text-white" /></div>
         <div className="font-display text-xl font-semibold">You have not requested any pitches</div>
         <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
-          Founders keep their business model and financials private. Open an idea and choose Request access to ask to read the detailed pitch.
+          Founders keep their business model and financials private. Open an idea and choose Unlock Idea to propose how you would take part and ask to read the detailed pitch.
         </p>
         <Link to="/app/discover"><Button className="mt-5 bg-gradient-primary">Discover ideas</Button></Link>
       </Card>
@@ -255,9 +273,13 @@ export const InvestorAccessView = ({ requests, loading = false, error = null, on
             <Link to={`/app/ideas/${r.ideaId}`} className="font-medium hover:text-primary">{r.ideaTitle}</Link>
             <span className="text-xs text-muted-foreground">requested {formatDistanceToNow(new Date(r.createdAt), { addSuffix: true })}</span>
           </div>
+          <UnlockLine request={r} side="investor" />
 
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            {r.status === "pending" && <p className="text-sm text-muted-foreground">Waiting for {r.person.name.split(" ")[0]} to reply.</p>}
+            {r.status === "pending" && r.unlock?.proposalStatus === "countered" && (
+              <Link to="/app/proposals"><Button size="sm" className="bg-gradient-primary">Review the counter-proposal</Button></Link>
+            )}
+            {r.status === "pending" && r.unlock?.proposalStatus !== "countered" && <p className="text-sm text-muted-foreground">Waiting for {r.person.name.split(" ")[0]} to reply.</p>}
             {r.status === "approved" && !r.ndaAcceptedAt && (
               <Button size="sm" className="bg-gradient-primary" onClick={() => onReviewTerms(r)}>
                 <ShieldCheck className="mr-1.5 h-3.5 w-3.5" /> Review confidentiality terms
@@ -268,9 +290,9 @@ export const InvestorAccessView = ({ requests, loading = false, error = null, on
               <Link to={`/app/ideas/${r.ideaId}`} className="sm:ml-auto"><Button size="sm" className="bg-gradient-primary"><LockKeyhole className="mr-1.5 h-3.5 w-3.5" /> Read the pitch</Button></Link>
               <Button size="sm" variant="outline" onClick={() => onViewRecord(r)}><FileText className="mr-1.5 h-3.5 w-3.5" /> View accepted terms</Button>
             </>}
-            {(r.status === "rejected" || r.status === "revoked") && (
+            {(r.status === "rejected" || r.status === "revoked" || r.status === "withdrawn") && (
               <>
-                <p className="text-sm text-muted-foreground">{r.status === "rejected" ? "The founder declined this request." : "The founder withdrew your access."}</p>
+                <p className="text-sm text-muted-foreground">{r.status === "rejected" ? "The founder declined this request." : r.status === "withdrawn" ? "You withdrew this request." : "The founder withdrew your access."}</p>
                 <Link to={`/app/ideas/${r.ideaId}`} className="sm:ml-auto"><Button size="sm" variant="outline">Open the idea to ask again</Button></Link>
               </>
             )}

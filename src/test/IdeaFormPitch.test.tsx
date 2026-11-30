@@ -48,7 +48,21 @@ vi.mock("@/integrations/supabase/client", () => ({
       },
   },
 }));
+// Uploading itself is covered by pitchDocuments.test.ts; here only what the form asks for.
+const materials = vi.hoisted(() => ({ uploadMaterial: vi.fn() }));
+vi.mock("@/lib/pitchDocuments", async importOriginal => ({ ...(await importOriginal<typeof import("@/lib/pitchDocuments")>()), ...materials }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
+// The profile & identity gate is covered by IdeaFormIdentity.test.tsx; here the founder's profile is complete.
+vi.mock("@/hooks/useProfileCompletion", () => ({
+  useProfileCompletion: () => ({ loading: false, error: null, completion: { complete: true, missing: [] }, reload: async () => {} }),
+}));
+// The identity-verification gate is covered by IdeaFormIdentity.test.tsx; here the founder's identity is verified.
+vi.mock("@/hooks/useIdentityVerification", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/hooks/useIdentityVerification")>()),
+  useMyVerification: () => ({ loading: false, error: null, reload: async () => {}, verification: {
+    status: "verified", legalName: "Tahreem Nisa", cnicLast4: "5671", submittedAt: "2026-11-30T10:00:00Z", reviewedAt: "2026-11-30T12:00:00Z",
+    verifiedName: "Tahreem Nisa", rejectionReason: null } }),
+}));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: any) => <div>{children}</div> }));
 vi.mock("sonner", () => ({ toast }));
 
@@ -73,6 +87,10 @@ beforeEach(() => {
   db.idea = null; db.pitch = null; db.docs = []; db.inserted = []; db.updated = []; db.upserts = []; db.deletes = []; db.pitchError = null;
   db.presenterUpserts = [];
   toast.success.mockReset(); toast.error.mockReset();
+  materials.uploadMaterial.mockReset().mockImplementation(async (input: any) => ({
+    id: "m1", title: input.title, filePath: `${input.ideaId}/m1.pdf`, mimeType: "application/pdf", sizeBytes: 8, createdAt: "2026-11-30T10:00:00Z",
+    kind: input.kind, category: input.category, access: input.access,
+  }));
 });
 
 describe("idea form: private detailed pitch", () => {
@@ -86,20 +104,39 @@ describe("idea form: private detailed pitch", () => {
     expect(screen.getByLabelText("Financial estimates")).toBeInTheDocument();
   });
 
-  it("asks a founder creating an idea to publish before adding documents", () => {
+  it("lets a founder creating an idea choose supporting files, which are uploaded to the new idea when it is published", async () => {
     renderAt("/app/ideas/new");
-    expect(screen.getByRole("heading", { name: "Supporting documents" })).toBeInTheDocument();
-    expect(screen.getByText(/Publish the idea first/)).toBeInTheDocument();
-    expect(screen.queryByLabelText("Document file")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Supporting materials" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "SkillSwap" } });
+    fireEvent.change(screen.getByLabelText("Add documents"), { target: { files: [new File(["%PDF-1.4"], "Plan.pdf", { type: "application/pdf" })] } });
+    expect(screen.getByText("These files are uploaded when you publish the pitch.")).toBeInTheDocument();
+    expect(materials.uploadMaterial).not.toHaveBeenCalled();
+
+    save();
+    expect(await screen.findByText("MY IDEAS LIST")).toBeInTheDocument();
+    expect(materials.uploadMaterial).toHaveBeenCalledWith(expect.objectContaining({ ideaId: "new-idea", userId: ME, kind: "document", title: "Plan", access: "confidential" }));
   });
 
-  it("lets a founder editing an idea manage its documents", async () => {
+  it("keeps the form open when a chosen file fails to upload after the idea was created", async () => {
+    materials.uploadMaterial.mockRejectedValueOnce(new Error("Storage does not accept this type of file."));
+    renderAt("/app/ideas/new");
+    fireEvent.change(screen.getByLabelText("Title *"), { target: { value: "SkillSwap" } });
+    fireEvent.change(screen.getByLabelText("Add documents"), { target: { files: [new File(["%PDF-1.4"], "Plan.pdf", { type: "application/pdf" })] } });
+    save();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/The idea was saved, but one supporting file was not/)));
+    expect(screen.queryByText("MY IDEAS LIST")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Storage does not accept this type of file.");
+    expect(db.inserted).toHaveLength(1);
+  });
+
+  it("lets a founder editing an idea manage its materials", async () => {
     db.idea = storedIdea;
-    db.docs = [{ id: "d1", title: "Pitch deck", file_path: "idea/x.pdf", mime_type: "application/pdf", size_bytes: 256000, created_at: "2026-10-20T10:00:00Z" }];
+    db.docs = [{ id: "d1", title: "Pitch deck", file_path: "idea/x.pdf", mime_type: "application/pdf", size_bytes: 256000, created_at: "2026-10-20T10:00:00Z", kind: "document", category: "pitch_deck", access: "confidential" }];
     renderAt("/app/ideas/idea-1/edit");
     expect(await screen.findByText("Pitch deck")).toBeInTheDocument();
-    expect(screen.getByLabelText("Document file")).toBeInTheDocument();
+    expect(screen.getByLabelText("Add documents")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove Pitch deck" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Replace Pitch deck" })).toBeInTheDocument();
   });
 
   it("saves the private pitch against the new idea, separately from the public idea", async () => {

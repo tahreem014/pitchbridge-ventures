@@ -9,6 +9,7 @@ import { AgreementTermsForm } from "@/components/agreements/AgreementTermsForm";
 import { RejectAgreementDialog } from "@/components/agreements/RejectAgreementDialog";
 import { SignAgreementDialog } from "@/components/agreements/SignAgreementDialog";
 import { SignedPdfCard } from "@/components/agreements/SignedPdfCard";
+import { OwnershipSummary } from "@/components/agreements/OwnershipSummary";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -22,7 +23,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import {
   AgreementItem, EventItem, PARTICIPATION_LABELS, TermsForm, cancelAgreement, confirmedNow, counterpartOf, describeEvent, documentTitle, expireOverdueAgreements,
-  fetchAgreement, firstName, formFromAgreement, headline, isElectronicTemplate, isInvestmentType, isOpenForSigning, myParty, nextStep, rejectAgreement, roleWord,
+  fetchAgreement, firstName, formFromAgreement, hasOwnershipSection, headline, isElectronicTemplate, isInvestmentType, isOpenForSigning, myParty, nextStep, rejectAgreement, roleWord,
   saveTerms, signByLabel, summaryLine, turnOf, validateTerms,
 } from "@/lib/agreements";
 import { ParticipationBadge } from "@/components/proposals/ParticipationBadge";
@@ -62,6 +63,7 @@ const AgreementDetail = () => {
   const [error, setError] = useState<string | null>(null);
   const [missing, setMissing] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [addingSection, setAddingSection] = useState(false);
   const [saving, setSaving] = useState(false);
   const [signing, setSigning] = useState(false);
   const [rejecting, setRejecting] = useState(false);
@@ -131,7 +133,8 @@ const AgreementDetail = () => {
   const confirmed = confirmedNow(a);
   const turn = turnOf(a, userId);
   const isDraft = a.status === "draft";
-  const todo = isDraft ? validateTerms(formFromAgreement(a), a.amount, true) : [];
+  // The idea ownership terms must be complete only on agreements that have that section.
+  const todo = isDraft ? validateTerms(formFromAgreement(a), a.amount, true, { ownership: hasOwnershipSection(a.templateVersion) }) : [];
   const openForSigning = isOpenForSigning(a);
   const canSign = isDraft && turn === "you" && todo.length === 0 && openForSigning;
   const mySignature = confirmed[me];
@@ -150,6 +153,7 @@ const AgreementDetail = () => {
       const version = await saveTerms(a.id, form);
       toast.success(version === before ? "Nothing changed" : `Saved as version ${version}`);
       setEditing(false);
+      setAddingSection(false);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -285,6 +289,8 @@ const AgreementDetail = () => {
 
         {a.status === "executed" && <SignedPdfCard agreement={a} onMade={() => load(false)} />}
 
+        {!editing && <OwnershipSummary agreement={a} onAddSection={isDraft && !busy ? () => { setAddingSection(true); setEditing(true); } : undefined} />}
+
         <Tabs defaultValue="agreement">
           <TabsList>
             <TabsTrigger value="agreement">Agreement</TabsTrigger>
@@ -301,7 +307,7 @@ const AgreementDetail = () => {
                       ? `${confirmed.investor && confirmed.entrepreneur ? "Both of you have" : `${firstName(confirmed.investor ? a.investor.name : a.founder.name)} has`} signed version ${a.version}. Saving a change makes version ${a.version + 1}, and everyone will need to read and sign again.`
                       : `Saving a change makes version ${a.version + 1}. ${firstName(other.name)} will be told.`}
                   </div>
-                  <AgreementTermsForm agreement={a} saving={saving} onSave={onSave} onCancel={() => setEditing(false)} />
+                  <AgreementTermsForm agreement={a} saving={saving} addingSection={addingSection} onSave={onSave} onCancel={() => { setEditing(false); setAddingSection(false); }} />
                 </div>
               ) : (
                 <>

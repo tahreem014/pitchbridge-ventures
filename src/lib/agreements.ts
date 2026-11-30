@@ -1,9 +1,9 @@
 import { supabase } from "@/integrations/supabase/client";
 import type { Json } from "@/integrations/supabase/types";
 import {
-  AGREEMENT_COLUMNS, CONFIRMATION_COLUMNS, AgreementItem, AgreementRow, AgreementType, AgreementTerms, ConfirmationRow, FinalPdf, InvestmentType, IpOwnership,
-  PARTICIPATION_LABELS, ParticipationType, PartyKey, Party, ProfileRow, Repayment, confirmedNow, formatDay, formatExactMoney, isElectronicTemplate,
-  isInvestmentType, toAgreementItem,
+  AGREEMENT_COLUMNS, CONFIRMATION_COLUMNS, AgreementItem, AgreementRow, AgreementType, AgreementTerms, CURRENT_TEMPLATE, ConfirmationRow, DEFAULT_CREATOR_ROLE,
+  ExistingIp, FinalPdf, InvestmentType, IpOwnership, PARTICIPATION_LABELS, ParticipationType, PartyKey, Party, ProfileRow, Repayment, confirmedNow,
+  defaultExpectedContributions, formatDay, formatExactMoney, isElectronicTemplate, isExistingIp, isInvestmentType, participationOf, toAgreementItem,
 } from "@/lib/agreementCore";
 import { formatWhen } from "@/lib/pitchAccess";
 import { formatMoney } from "@/lib/portfolio";
@@ -25,6 +25,7 @@ export const LIMITS = {
   governingLaw: 120, responsibilities: 2000, additionalTerms: 3000, paymentNote: 120, title: 80, description: 3000, rejectionReason: 500,
   longText: 2000, returns: 1000, roleTitle: 120, timeCommitment: 200, vesting: 1000, timeline: 300, compensation: 1000,
 };
+// Note: LIMITS.roleTitle (120) is also the limit of the original creator's role.
 
 // The participant's role in words ("investor", "co-founder", ...), as in "Describe the co-founder's responsibilities".
 export const roleWord = (type: AgreementType) => PARTICIPATION_LABELS[isInvestmentType(type) ? "investor" : type].toLowerCase();
@@ -72,11 +73,19 @@ export interface TermsForm {
   compensationAmount: string;
   ipOwnership: IpOwnership | "";
   schedule: ScheduleRow[];
+  // template v4: idea ownership and contribution protection
+  creatorRole: string;
+  existingIp: ExistingIp | "";
+  existingIpDetails: string;
+  expectedContributions: string;
+  ownershipChangeTerms: string;
 }
 
 const text = (value: number | undefined) => (value == null ? "" : String(value));
 
-export const formFromAgreement = (a: Pick<AgreementItem, "type" | "terms">): TermsForm => ({
+// An agreement on an older template has no ownership terms yet: the form starts from the same defaults a new agreement
+// gets, so saving it adds the section (as a new version).
+export const formFromAgreement = (a: Pick<AgreementItem, "type" | "terms"> & { amount?: number | null }): TermsForm => ({
   type: a.type,
   governingLaw: a.terms.governing_law ?? "",
   founderResponsibilities: a.terms.founder_responsibilities ?? "",
@@ -105,15 +114,21 @@ export const formFromAgreement = (a: Pick<AgreementItem, "type" | "terms">): Ter
   timeline: a.terms.timeline ?? "",
   compensationTerms: a.terms.compensation_terms ?? "",
   compensationAmount: text(a.terms.compensation_amount),
-  ipOwnership: a.terms.ip_ownership ?? "",
+  ipOwnership: a.terms.ip_ownership ?? (a.type === "contractor" ? "" : "startup"),
   schedule: (a.terms.schedule ?? []).map(s => ({ dueDate: s.due_date, amount: String(s.amount), note: s.note ?? "" })),
+  creatorRole: a.terms.creator_role ?? DEFAULT_CREATOR_ROLE,
+  existingIp: a.terms.existing_ip ?? "retained",
+  existingIpDetails: a.terms.existing_ip_details ?? "",
+  expectedContributions: a.terms.expected_contributions ?? defaultExpectedContributions(participationOf(a.type), a.amount ?? null),
+  ownershipChangeTerms: a.terms.ownership_change_terms ?? "",
 });
 
 const num = (value: string) => (value.trim() === "" ? NaN : Number(value));
 // Optional text is sent only when it has something in it (the database leaves empty optional fields out too).
 const optional = (key: keyof AgreementTerms, value: string): Partial<AgreementTerms> => (value.trim() ? { [key]: value.trim() } : {});
 
-// Only the fields of the chosen type are sent, so switching type never leaves stray terms behind.
+// Only the fields of the chosen type are sent, so switching type never leaves stray terms behind. The ownership terms
+// are sent for every type; the creator record is never sent (the database copies it from the idea's history).
 export const termsFromForm = (form: TermsForm): { type: AgreementType; terms: AgreementTerms } => {
   const base: AgreementTerms = {
     governing_law: form.governingLaw.trim(),
@@ -124,6 +139,12 @@ export const termsFromForm = (form: TermsForm): { type: AgreementType; terms: Ag
     ...optional("ip_terms", form.ipTerms),
     ...optional("termination_terms", form.terminationTerms),
     ...optional("contribution_terms", form.contributionTerms),
+    creator_role: form.creatorRole.trim(),
+    ...(form.existingIp ? { existing_ip: form.existingIp } : {}),
+    ...(form.existingIp && form.existingIp !== "retained" ? optional("existing_ip_details", form.existingIpDetails) : {}),
+    ...(form.ipOwnership ? { ip_ownership: form.ipOwnership } : {}),
+    expected_contributions: form.expectedContributions.trim(),
+    ...optional("ownership_change_terms", form.ownershipChangeTerms),
   };
   const investment = { ...optional("expected_returns", form.expectedReturns), ...optional("investment_conditions", form.investmentConditions) };
   switch (form.type) {
@@ -152,7 +173,7 @@ export const termsFromForm = (form: TermsForm): { type: AgreementType; terms: Ag
         type: "contractor",
         terms: {
           ...base, services: form.services.trim(), deliverables: form.deliverables.trim(), timeline: form.timeline.trim(),
-          compensation_terms: form.compensationTerms.trim(), ...(form.ipOwnership ? { ip_ownership: form.ipOwnership } : {}),
+          compensation_terms: form.compensationTerms.trim(),
           ...(form.compensationAmount.trim() ? { compensation_amount: num(form.compensationAmount) } : {}),
         },
       };
@@ -171,8 +192,9 @@ export const scheduleTotal = (rows: ScheduleRow[]) => rows.reduce((total, r) => 
 
 // The same checks the database makes (it is the real gatekeeper), so people see the problem before they press save.
 // `complete` is false for saving a draft and true for signing. `amount` is null when no money goes into the project,
-// and then there is no payment schedule.
-export const validateTerms = (form: TermsForm, amount: number | null, complete: boolean): string[] => {
+// and then there is no payment schedule. `ownership` checks the idea ownership terms: always when saving (a save puts
+// the agreement on the current template), and for signing only when the agreement has that section.
+export const validateTerms = (form: TermsForm, amount: number | null, complete: boolean, opts: { ownership?: boolean } = {}): string[] => {
   const problems: string[] = [];
   const add = (message: string) => { if (!problems.includes(message)) problems.push(message); };
   const long = (value: string, max: number) => value.trim().length > max;
@@ -242,6 +264,19 @@ export const validateTerms = (form: TermsForm, amount: number | null, complete: 
     field(form.expectedReturns, "expected return", LIMITS.returns);
     field(form.investmentConditions, "investment conditions", LIMITS.longText);
   }
+  if (opts.ownership ?? true) {
+    field(form.creatorRole, "original creator's role", LIMITS.roleTitle, 2, "Say what the original creator's role in the startup is");
+    if (!isExistingIp(form.existingIp)) {
+      add("Choose what happens to the original idea and the existing intellectual property");
+    } else if (form.existingIp === "licensed") {
+      field(form.existingIpDetails, "licence terms", LIMITS.longText, 10, "Describe the licence to the existing intellectual property");
+    } else if (form.existingIp === "transferred") {
+      field(form.existingIpDetails, "transfer details", LIMITS.longText, 10, "Describe which existing intellectual property is transferred, and to whom");
+    }
+    if (!form.ipOwnership) add(`Choose who owns the work the ${role} creates`);
+    field(form.expectedContributions, "expected contributions", LIMITS.longText, 10, `Describe the ${role}'s expected contributions`);
+    field(form.ownershipChangeTerms, "conditions for ownership changes", LIMITS.longText);
+  }
 
   if (amount == null) {
     if (form.schedule.length > 0) add("This agreement has no payment into the project, so it has no payment schedule");
@@ -284,6 +319,10 @@ export const firstName = (name: string) => name.trim().split(/\s+/)[0] || name;
 // An agreement written on the old click-to-confirm template cannot be signed until someone saves its terms once,
 // which moves it to the electronic-signature template as a new version.
 export const needsTemplateUpgrade = (a: Pick<AgreementItem, "status" | "templateVersion">) => a.status === "draft" && !isElectronicTemplate(a.templateVersion);
+
+// A draft written before the idea ownership section existed. It can still be signed as it is; saving its terms adds the
+// section as a new version, which both parties then sign.
+export const lacksOwnershipSection = (a: Pick<AgreementItem, "status" | "templateVersion">) => a.status === "draft" && a.templateVersion !== CURRENT_TEMPLATE;
 
 export const isOpenForSigning = (a: Pick<AgreementItem, "status" | "templateVersion" | "expiresAt">, now: Date = new Date()) =>
   a.status === "draft" && isElectronicTemplate(a.templateVersion) && (a.expiresAt == null || new Date(a.expiresAt) > now);
@@ -347,6 +386,8 @@ const CHANGE_LABELS: Record<string, string> = {
   time_commitment: "Time commitment", vesting: "Vesting", exit_conditions: "Exit conditions", ownership_rights: "Ownership rights",
   equity_conditions: "Equity conditions", services: "Services", deliverables: "Deliverables", timeline: "Timeline",
   compensation_terms: "Compensation terms", compensation_amount: "Compensation amount", ip_ownership: "Ownership of the work",
+  idea_origin: "Original creator record", creator_role: "Original creator's role", existing_ip: "Original idea and existing IP",
+  existing_ip_details: "Licence or transfer terms", expected_contributions: "Expected contributions", ownership_change_terms: "Conditions for ownership changes",
 };
 
 export const describeChanges = (fields: unknown): string[] =>

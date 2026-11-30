@@ -114,3 +114,23 @@ export const equityHolderAgreement = (over: Partial<AgreementItem> = {}) =>
 // An investment on the role-based template: the same money rules as before.
 export const investmentAgreementV3 = (over: Partial<AgreementItem> = {}) =>
   pendingAgreement({ templateVersion: V3, terms: { ...makeAgreement().terms, expected_returns: "3x in five years" }, ...over });
+
+// ---- template v4: the same documents with the idea ownership and contribution protection section ----
+
+const V4 = "agreement-template-v4";
+// The original creator record as the database copies it into an agreement (from the idea's ownership history).
+export const ORIGIN = {
+  creator_id: FOUNDER_ID, creator_name: "Tahrem Khan", idea_title: "SkillSwap", submitted_at: "2026-10-01T09:30:00Z",
+  pitch_version: 1, content_hash: "cd".repeat(32), source: "submission" as const,
+};
+export const OWNERSHIP_TERMS = {
+  idea_origin: ORIGIN, creator_role: "Founder and CEO", existing_ip: "retained" as const, ip_ownership: "startup" as const,
+  expected_contributions: "Lead the engineering work and ship the first release.",
+};
+export const withOwnership = (a: AgreementItem, terms: Partial<AgreementItem["terms"]> = {}): AgreementItem =>
+  ({ ...a, templateVersion: V4, terms: { ...a.terms, ...OWNERSHIP_TERMS, ...terms } });
+
+export const coFounderV4 = (terms: Partial<AgreementItem["terms"]> = {}, over: Partial<AgreementItem> = {}) => withOwnership(coFounderAgreement(over), terms);
+export const equityHolderV4 = (terms: Partial<AgreementItem["terms"]> = {}, over: Partial<AgreementItem> = {}) => withOwnership(equityHolderAgreement(over), terms);
+export const investorV4 = (terms: Partial<AgreementItem["terms"]> = {}, over: Partial<AgreementItem> = {}) => withOwnership(investmentAgreementV3(over), terms);
+export const contractorV4 = (terms: Partial<AgreementItem["terms"]> = {}, over: Partial<AgreementItem> = {}) => withOwnership(contractorAgreement(over), { ip_ownership: "startup", ...terms });

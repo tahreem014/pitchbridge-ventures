@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Building2, Copy, ExternalLink, Eye, Loader2, Lock, UserRound } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { CompanyPages } from "@/components/microsite/CompanyPages";
-import { AchievementsEditor, EducationEditor, ExperienceEditor, Field, SkillsEditor } from "@/components/profile/ProfileEditors";
+import { Field } from "@/components/profile/ProfileEditors";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,8 +18,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { displayName, initialsOf } from "@/lib/messages";
 import {
-  cleanAchievements, cleanEducation, cleanExperience, cleanSkills, MAX_SKILLS,
-  MicrositeForm, micrositePath, micrositeUrl, normalizeLinkedIn, rowToMicrosite, slugify, SLUG_MAX, validateMicrosite, withSuffix,
+  MicrositeForm, micrositePath, micrositeUrl, rowToMicrosite, slugify, SLUG_MAX, validateSlug, withSuffix,
 } from "@/lib/microsite";
 
 const blankForm = (slug: string): MicrositeForm => ({
@@ -46,7 +45,6 @@ const PersonalMicrosite = () => {
   const [saved, setSaved] = useState<{ slug: string; published: boolean } | null>(null);
   // Once the address has been saved, or edited by hand, a clash is reported instead of silently renamed.
   const [slugLocked, setSlugLocked] = useState(false);
-  const [skillDraft, setSkillDraft] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -77,33 +75,29 @@ const PersonalMicrosite = () => {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    const withDraftSkill = skillDraft.trim() ? { ...form, skills: cleanSkills([...form.skills, skillDraft]) } : form;
-    const problem = validateMicrosite(withDraftSkill);
+    const problem = validateSlug(form.slug);
     if (problem) { toast.error(problem); return; }
 
+    // Only what this page edits. Skills, education, experience, achievements and LinkedIn are edited on the
+    // profile form and are left as they are (an upsert only changes the columns it is given).
     const build = (slug: string) => ({
       user_id: user.id,
       slug,
-      is_published: withDraftSkill.is_published,
-      skills: cleanSkills(withDraftSkill.skills),
-      experience: cleanExperience(withDraftSkill.experience),
-      education: cleanEducation(withDraftSkill.education),
-      achievements: cleanAchievements(withDraftSkill.achievements),
-      company_role: withDraftSkill.company_role.trim() || null,
-      company_industry: withDraftSkill.company_industry.trim() || null,
-      company_description: withDraftSkill.company_description.trim() || null,
-      linkedin_url: normalizeLinkedIn(withDraftSkill.linkedin_url).url,
+      is_published: form.is_published,
+      company_role: form.company_role.trim() || null,
+      company_industry: form.company_industry.trim() || null,
+      company_description: form.company_description.trim() || null,
     });
 
     setSaving(true);
-    let slug = withDraftSkill.slug;
+    let slug = form.slug;
     let error: { code?: string; message: string } | null = null;
     // A generated address can clash with someone else's; try a few suffixed ones. A hand-typed or already
     // saved address is never changed behind the entrepreneur's back.
     for (let attempt = 0; attempt < 4; attempt++) {
       ({ error } = await supabase.from("entrepreneur_microsites").upsert(build(slug), { onConflict: "user_id" }));
       if (!error || error.code !== "23505" || slugLocked) break;
-      slug = withSuffix(withDraftSkill.slug);
+      slug = withSuffix(form.slug);
     }
     setSaving(false);
 
@@ -111,11 +105,10 @@ const PersonalMicrosite = () => {
       toast.error(error.code === "23505" ? "That page address is already taken. Please choose another." : error.message);
       return;
     }
-    setForm({ ...withDraftSkill, slug, skills: cleanSkills(withDraftSkill.skills) });
-    setSkillDraft("");
-    setSaved({ slug, published: withDraftSkill.is_published });
+    setForm({ ...form, slug });
+    setSaved({ slug, published: form.is_published });
     setSlugLocked(true);
-    toast.success(withDraftSkill.is_published ? "Microsite saved and live" : "Saved. Your page stays hidden until you publish it");
+    toast.success(form.is_published ? "Microsite saved and live" : "Saved. Your page stays hidden until you publish it");
   };
 
   const copyLink = async () => {
@@ -185,14 +178,18 @@ const PersonalMicrosite = () => {
                 <p className="flex gap-2 text-xs text-muted-foreground rounded-lg bg-muted/60 p-3">
                   <Lock className="h-3.5 w-3.5 mt-0.5 flex-shrink-0" />
                   <span>
-                    When published, visitors see only what is on this page: your name, photo, headline, bio, company, location and website from your profile,
-                    the details below, and your published public ideas. Your email, messages, documents and detailed pitches are never shown.
+                    When published, visitors see only what is on this page: your profile (name, photo, introduction, skills, education, work experience,
+                    achievements and links), the company details below, your published public ideas and, once a reviewer has approved your identity, the
+                    Verified badge. Your email, CNIC, messages, documents and detailed pitches are never shown.
                   </span>
                 </p>
               </div>
             </Card>
 
-            <SectionCard title="From your profile" description="Your name, photo, headline, bio, company, location and website come from your profile, so they stay the same everywhere.">
+            <SectionCard
+              title="From your profile"
+              description="Your name, photo, introduction, skills, education, work experience, achievements and links come from your entrepreneur profile, so you enter them once and they stay the same everywhere."
+            >
               <div className="flex items-center gap-4">
                 <Avatar className="h-14 w-14 flex-shrink-0">
                   {profile?.avatar_url && <AvatarImage src={profile.avatar_url} alt="Your profile photo" />}
@@ -204,16 +201,25 @@ const PersonalMicrosite = () => {
                 </div>
                 <Button asChild type="button" variant="outline" size="sm"><Link to="/app/profile">Edit profile</Link></Button>
               </div>
-              {(!profile?.bio || !profile?.avatar_url) && (
-                <p className="text-xs text-muted-foreground">
-                  {[!profile?.avatar_url && "a profile photo", !profile?.bio && "a short bio"].filter(Boolean).join(" and ")} would make your page stronger. Add {" "}
-                  {!profile?.avatar_url && !profile?.bio ? "them" : "it"} on your profile.
-                </p>
+              <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm" aria-label="Professional details from your profile">
+                {([
+                  ["Skills", form.skills.length],
+                  ["Education", form.education.length],
+                  ["Work experience", form.experience.length],
+                  ["Achievements", form.achievements.length],
+                ] as [string, number][]).map(([label, count]) => (
+                  <div key={label} className="rounded-lg border border-border p-3">
+                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                    <dd className="font-semibold">{count === 0 ? "None yet" : count}</dd>
+                  </div>
+                ))}
+              </dl>
+              {form.skills.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">{form.skills.map(s => <Badge key={s} variant="secondary" className="font-medium">{s}</Badge>)}</div>
               )}
-            </SectionCard>
-
-            <SectionCard title="Skills & expertise" description={`Up to ${MAX_SKILLS} skills that describe what you are good at.`}>
-              <SkillsEditor skills={form.skills} onChange={skills => patch({ skills })} draft={skillDraft} onDraftChange={setSkillDraft} />
+              <Button asChild type="button" variant="outline" size="sm">
+                <Link to="/app/profile?section=professional">Edit skills, education and experience</Link>
+              </Button>
             </SectionCard>
 
             <SectionCard title="Company" description={profile?.company ? `Shown with your company name, ${profile.company}.` : "Add your company name on your profile to show it here."}>
@@ -224,24 +230,6 @@ const PersonalMicrosite = () => {
                   <Textarea id="microsite-company-description" rows={4} maxLength={2000} value={form.company_description} onChange={e => patch({ company_description: e.target.value })} placeholder="What does your company do, and for whom?" />
                 </Field>
               </div>
-            </SectionCard>
-
-            <SectionCard title="Experience" description="Roles that show your background.">
-              <ExperienceEditor items={form.experience} onChange={experience => patch({ experience })} />
-            </SectionCard>
-
-            <SectionCard title="Education">
-              <EducationEditor items={form.education} onChange={education => patch({ education })} />
-            </SectionCard>
-
-            <SectionCard title="Achievements" description="Awards, milestones, press or anything else that builds trust.">
-              <AchievementsEditor items={form.achievements} onChange={achievements => patch({ achievements })} />
-            </SectionCard>
-
-            <SectionCard title="Links">
-              <Field id="linkedin-url" label="LinkedIn" hint="Your website is taken from your profile.">
-                <Input id="linkedin-url" inputMode="url" maxLength={300} placeholder="https://www.linkedin.com/in/your-name" value={form.linkedin_url} onChange={e => patch({ linkedin_url: e.target.value })} />
-              </Field>
             </SectionCard>
 
             <div className="sticky bottom-0 -mx-6 md:-mx-8 px-6 md:px-8 py-3 bg-background/90 backdrop-blur border-t border-border flex items-center justify-end gap-3">

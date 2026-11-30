@@ -11,11 +11,13 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
 import { displayName } from "@/lib/messages";
+import { participationTypeOf } from "@/lib/participation";
 import {
   AccessLogItem, AccessPerson, AccessRequestItem, NdaRecord, VersionItem, logDetail,
 } from "@/lib/pitchAccess";
 
 const FOUNDER_ACTIONS = ["access_approved", "access_rejected", "access_revoked"];
+// access_withdrawn is written with the participant as the actor, so it needs no mapping.
 
 const SUCCESS = { approve: "Access approved", reject: "Request declined", revoke: "Access revoked" } as const;
 
@@ -44,6 +46,14 @@ const Access = () => {
   const personOf = (people: Map<string, AccessPerson>, id: string): AccessPerson =>
     people.get(id) ?? { id, name: "PitchBridge member", avatar: null, headline: null, company: null };
 
+  // The proposals that came with Unlock Idea requests: their participation type and where they stand.
+  const loadUnlocks = async (proposalIds: (string | null)[]) => {
+    const ids = proposalIds.filter((x): x is string => !!x);
+    if (ids.length === 0) return new Map<string, AccessRequestItem["unlock"]>();
+    const { data } = await supabase.from("proposals").select("id, participation_type, status").in("id", ids);
+    return new Map((data ?? []).map(p => [p.id, { proposalId: p.id, participationType: participationTypeOf(p.participation_type), proposalStatus: p.status as string }]));
+  };
+
   const load = useCallback(async (initial: boolean) => {
     if (!userId || !role) return;
     if (initial) { setLoading(true); setError(null); }
@@ -51,20 +61,24 @@ const Access = () => {
     if (side === "investor") {
       const [reqs, ndas] = await Promise.all([
         supabase.from("pitch_access_requests")
-          .select("id, idea_id, status, message, created_at, decided_at, ideas(id, title, user_id)")
+          .select("id, idea_id, status, message, created_at, decided_at, proposal_id, ideas(id, title, user_id)")
           .eq("investor_id", userId).order("created_at", { ascending: false }),
         supabase.from("nda_acceptances").select("request_id, accepted_at").eq("investor_id", userId),
       ]);
       if (reqs.error || ndas.error) { setError((reqs.error ?? ndas.error)!.message); setLoading(false); return; }
       const accepted = new Map(ndas.data.map(n => [n.request_id, n.accepted_at]));
       const ideaOf = (r: (typeof reqs.data)[number]) => (Array.isArray(r.ideas) ? r.ideas[0] : r.ideas);
-      const people = await loadPeople(reqs.data.map(r => ideaOf(r)?.user_id).filter((x): x is string => !!x));
+      const [people, unlocks] = await Promise.all([
+        loadPeople(reqs.data.map(r => ideaOf(r)?.user_id).filter((x): x is string => !!x)),
+        loadUnlocks(reqs.data.map(r => r.proposal_id)),
+      ]);
       setRequests(reqs.data.map(r => {
         const idea = ideaOf(r);
         return {
           id: r.id, ideaId: r.idea_id, ideaTitle: idea?.title ?? "an idea that is no longer available", status: r.status,
           message: r.message, createdAt: r.created_at, decidedAt: r.decided_at, ndaAcceptedAt: accepted.get(r.id) ?? null,
           person: idea?.user_id ? personOf(people, idea.user_id) : personOf(people, ""),
+          unlock: r.proposal_id ? unlocks.get(r.proposal_id) ?? null : null,
         };
       }));
       setLog([]); setVersions([]);
@@ -79,7 +93,7 @@ const Access = () => {
     if (ids.length === 0) { setRequests([]); setLog([]); setVersions([]); setError(null); setLoading(false); return; }
 
     const [reqs, ndas, events, vers] = await Promise.all([
-      supabase.from("pitch_access_requests").select("id, idea_id, investor_id, status, message, created_at, decided_at").in("idea_id", ids).order("created_at", { ascending: false }),
+      supabase.from("pitch_access_requests").select("id, idea_id, investor_id, status, message, created_at, decided_at, proposal_id").in("idea_id", ids).order("created_at", { ascending: false }),
       supabase.from("nda_acceptances").select("request_id, accepted_at").in("idea_id", ids),
       supabase.from("pitch_access_log").select("id, idea_id, actor_id, event, request_id, created_at, details").in("idea_id", ids).order("created_at", { ascending: false }).limit(100),
       supabase.from("pitch_versions").select("id, idea_id, version, content_hash, changed_fields, created_at").in("idea_id", ids).order("created_at", { ascending: false }).limit(200),
@@ -92,11 +106,15 @@ const Access = () => {
     // For the founder's own decisions the investor is on the request; for everything else it is the actor.
     const investorOfEvent = (e: (typeof events.data)[number]) =>
       (FOUNDER_ACTIONS.includes(e.event) ? requestById.get(e.request_id ?? "")?.investor_id : e.actor_id) ?? "";
-    const people = await loadPeople([...reqs.data.map(r => r.investor_id), ...events.data.map(investorOfEvent).filter(Boolean)]);
+    const [people, unlocks] = await Promise.all([
+      loadPeople([...reqs.data.map(r => r.investor_id), ...events.data.map(investorOfEvent).filter(Boolean)]),
+      loadUnlocks(reqs.data.map(r => r.proposal_id)),
+    ]);
 
     setRequests(reqs.data.map(r => ({
       id: r.id, ideaId: r.idea_id, ideaTitle: title.get(r.idea_id) ?? "Idea", status: r.status, message: r.message,
       createdAt: r.created_at, decidedAt: r.decided_at, ndaAcceptedAt: accepted.get(r.id) ?? null, person: personOf(people, r.investor_id),
+      unlock: r.proposal_id ? unlocks.get(r.proposal_id) ?? null : null,
     })));
     setLog(events.data.map(e => ({
       id: e.id, event: e.event, createdAt: e.created_at, ideaTitle: title.get(e.idea_id) ?? "Idea",
@@ -118,6 +136,7 @@ const Access = () => {
     const channel = supabase
       .channel(`access:${userId}:${Math.random().toString(36).slice(2)}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "pitch_access_requests" }, () => { load(false); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "proposals" }, () => { load(false); })
       .subscribe();
     return () => { supabase.removeChannel(channel); };
   }, [userId, load]);
@@ -152,8 +171,8 @@ const Access = () => {
           <h2 className="font-display text-2xl font-bold">{side === "founder" ? "Who can read your detailed pitch" : "Pitches you asked to read"}</h2>
           <p className="text-sm text-muted-foreground mt-1">
             {side === "founder"
-              ? "Approve or decline requests, see who accepted your confidentiality terms, and review the history of every change to your pitch."
-              : "Founders keep their detailed pitch private. Once a founder approves you and you accept their confidentiality terms, you can read it."}
+              ? "See who asked to unlock your ideas and who accepted your confidentiality terms, revoke access, and review the history of every change to your pitch. Unlock requests are accepted, declined or countered on the Proposals page."
+              : "Founders keep their detailed pitch private. Your unlock requests and where they stand: an idea unlocks once the founder accepts your request."}
           </p>
         </div>
 

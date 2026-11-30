@@ -7,20 +7,25 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  AGREEMENT_TYPES, AgreementItem, AgreementType, IP_LABELS, IpOwnership, LIMITS, MAX_PAYMENTS, REPAYMENT_LABELS, Repayment, TYPE_HELP, TYPE_LABELS, TermsForm,
-  documentTitle, formFromAgreement, formatExactMoney, isInvestmentType, roleWord, scheduleTotal, termsFromForm, validateTerms,
+  AGREEMENT_TYPES, AgreementItem, AgreementType, EXISTING_IP_CHOICES, EXISTING_IP_HELP, EXISTING_IP_LABELS, ExistingIp, IP_CHOICES, IpOwnership, LIMITS,
+  MAX_PAYMENTS, REPAYMENT_LABELS, Repayment, TYPE_HELP, TYPE_LABELS, TermsForm, documentTitle, formFromAgreement, formatExactMoney, ipOwnershipLabel,
+  isInvestmentType, participationOf, roleWord, scheduleTotal, termsFromForm, validateTerms,
 } from "@/lib/agreements";
+import { OriginFacts } from "@/components/agreements/OwnershipSummary";
 import { cn } from "@/lib/utils";
 
-const IP_CHOICES: IpOwnership[] = ["startup", "licensed", "contractor"];
 const capital = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 
 // Either party can edit a draft. The database checks everything again, so this only helps people fix problems early.
 // An investment agreement can switch between equity, loan and other; the other documents keep their type, and only
 // an agreement with an amount (an investment, or equity bought for a price) has a payment schedule.
-export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel }: {
+// Every save puts the agreement on the current template, so the idea ownership terms are always part of the form.
+// `addingSection`: the person opened the form to add the ownership section to an older draft, so saving is allowed
+// even before they change anything (the section itself is the change).
+export const AgreementTermsForm = ({ agreement, saving = false, addingSection = false, onSave, onCancel }: {
   agreement: AgreementItem;
   saving?: boolean;
+  addingSection?: boolean;
   onSave: (form: TermsForm) => void;
   onCancel: () => void;
 }) => {
@@ -29,6 +34,7 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
   const amount = agreement.amount;
   const investment = isInvestmentType(agreement.type);
   const role = capital(roleWord(form.type));
+  const roleLower = roleWord(form.type);
 
   const set = <K extends keyof TermsForm>(key: K, value: TermsForm[K]) => setForm(f => ({ ...f, [key]: value }));
   const setRow = (index: number, patch: Partial<TermsForm["schedule"][number]>) =>
@@ -44,7 +50,7 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
   const problems = validateTerms(form, amount, false);
   // Things that are fine in a draft but must be filled in before anyone can confirm.
   const toFill = validateTerms(form, amount, true).filter(p => !problems.includes(p));
-  const changed = JSON.stringify(termsFromForm(form)) !== JSON.stringify(termsFromForm(initial));
+  const changed = addingSection || JSON.stringify(termsFromForm(form)) !== JSON.stringify(termsFromForm(initial));
 
   const area = (key: keyof TermsForm, id: string, label: string, max: number, opts: { rows?: number; placeholder?: string; optional?: boolean; className?: string } = {}) => (
     <div className={opts.className}>
@@ -176,16 +182,6 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
               <Input id="compensation-amount" type="number" inputMode="decimal" min={0} step="0.01" value={form.compensationAmount} onChange={e => set("compensationAmount", e.target.value)} />
             </div>
             {area("compensationTerms", "compensation-terms", "Compensation terms", LIMITS.compensation, { rows: 2, className: "md:col-span-2" })}
-            <fieldset className="md:col-span-2">
-              <legend className="text-sm font-medium">Who owns the work</legend>
-              <RadioGroup value={form.ipOwnership || undefined} onValueChange={v => set("ipOwnership", v as IpOwnership)} className="mt-1.5 space-y-1.5">
-                {IP_CHOICES.map(choice => (
-                  <Label key={choice} htmlFor={`ip-${choice}`} className="flex cursor-pointer items-center gap-2 text-sm font-normal">
-                    <RadioGroupItem id={`ip-${choice}`} value={choice} /> {IP_LABELS[choice]}
-                  </Label>
-                ))}
-              </RadioGroup>
-            </fieldset>
           </>
         )}
       </div>
@@ -240,14 +236,63 @@ export const AgreementTermsForm = ({ agreement, saving = false, onSave, onCancel
           <Label htmlFor="governing-law">Governing law</Label>
           <Input id="governing-law" value={form.governingLaw} maxLength={LIMITS.governingLaw} placeholder="The laws of Pakistan" onChange={e => set("governingLaw", e.target.value)} />
         </div>
-        {area("ipTerms", "ip-terms", "Intellectual property", LIMITS.longText, { rows: 2, optional: true, placeholder: "Anything to add to the standard intellectual property clause.", className: "md:col-span-2" })}
         {area("terminationTerms", "termination-terms", "Duration and termination", LIMITS.longText, { rows: 2, optional: true, placeholder: "Anything to add to the standard duration and termination clause.", className: "md:col-span-2" })}
-        {area("contributionTerms", "contribution-terms", "Contributions and idea ownership", LIMITS.longText, { rows: 2, optional: true, placeholder: "How contributions are recognised, and anything agreed about who owns the idea, its IP or equity. Contributions alone never transfer ownership.", className: "md:col-span-2" })}
         <div className="md:col-span-2">
           <Label htmlFor="additional-terms">Additional terms (optional)</Label>
           <Textarea id="additional-terms" rows={4} value={form.additionalTerms} maxLength={LIMITS.additionalTerms} onChange={e => set("additionalTerms", e.target.value)} />
         </div>
       </div>
+
+      <fieldset className="space-y-4 rounded-2xl border border-primary/30 bg-primary/5 p-4" data-testid="ownership-fields">
+        <legend className="px-1 font-display font-semibold">Idea ownership and contribution protection</legend>
+        <OriginFacts agreement={agreement} />
+        <p className="text-xs text-muted-foreground">
+          Being the original creator and owning equity are different things, and contributions never transfer ownership by themselves.
+          Changing anything here makes a new version that both of you read and sign again.
+        </p>
+        <div className="grid gap-4 md:grid-cols-2">
+          {line("creatorRole", "creator-role", "Original creator's role in the startup", LIMITS.roleTitle, { placeholder: "Founder and CEO" })}
+        </div>
+
+        <fieldset>
+          <legend className="text-sm font-medium">The original idea and existing intellectual property</legend>
+          <RadioGroup value={form.existingIp || undefined} onValueChange={v => set("existingIp", v as ExistingIp)} className="mt-1.5 grid gap-2 md:grid-cols-3">
+            {EXISTING_IP_CHOICES.map(choice => (
+              <Label
+                key={choice} htmlFor={`existing-ip-${choice}`}
+                className={cn("flex cursor-pointer items-start gap-2 rounded-xl border bg-background p-3 text-sm font-normal", form.existingIp === choice ? "border-primary" : "border-border")}
+              >
+                <RadioGroupItem id={`existing-ip-${choice}`} value={choice} className="mt-0.5" />
+                <span>
+                  <span className="block font-medium">{EXISTING_IP_LABELS[choice]}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{EXISTING_IP_HELP[choice]}</span>
+                </span>
+              </Label>
+            ))}
+          </RadioGroup>
+        </fieldset>
+        {form.existingIp === "licensed" && area("existingIpDetails", "existing-ip-details", "Licence terms", LIMITS.longText, { rows: 3, placeholder: "What may be used, for what purpose, for how long, and whether the licence can be passed on." })}
+        {form.existingIp === "transferred" && area("existingIpDetails", "existing-ip-details", "What is transferred, and to whom", LIMITS.longText, { rows: 3, placeholder: "For example: the founder transfers the app designs and source code written before this agreement to the Project." })}
+
+        <fieldset>
+          <legend className="text-sm font-medium">Who owns new work the {roleLower} creates</legend>
+          <RadioGroup value={form.ipOwnership || undefined} onValueChange={v => set("ipOwnership", v as IpOwnership)} className="mt-1.5 space-y-1.5">
+            {IP_CHOICES.map(choice => (
+              <Label key={choice} htmlFor={`ip-${choice}`} className="flex cursor-pointer items-center gap-2 text-sm font-normal">
+                <RadioGroupItem id={`ip-${choice}`} value={choice} /> {ipOwnershipLabel(choice, participationOf(form.type))}
+              </Label>
+            ))}
+          </RadioGroup>
+          <p className="mt-1 text-xs text-muted-foreground">Covers work, designs, documents, code and other materials the {roleLower} creates for the startup.</p>
+        </fieldset>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          {area("expectedContributions", "expected-contributions", `Expected contributions of the ${roleLower}`, LIMITS.longText, { rows: 3, className: "md:col-span-2" })}
+          {area("contributionTerms", "contribution-terms", "Future contributions", LIMITS.longText, { rows: 2, optional: true, placeholder: "How later contributions are recorded and recognised. Recording a contribution never transfers ownership by itself." })}
+          {area("ownershipChangeTerms", "ownership-change-terms", "Conditions for changing ownership or usage rights", LIMITS.longText, { rows: 2, optional: true, placeholder: "For example: unvested equity returns to the company if the co-founder leaves in the first year." })}
+          {area("ipTerms", "ip-terms", "More intellectual property terms", LIMITS.longText, { rows: 2, optional: true, placeholder: "Anything to add to the standard intellectual property clauses.", className: "md:col-span-2" })}
+        </div>
+      </fieldset>
 
       {problems.length > 0 && (
         <ul role="alert" className="list-disc space-y-1 rounded-xl border border-destructive/40 bg-destructive/5 py-3 pl-8 pr-4 text-sm text-destructive">

@@ -215,6 +215,8 @@ const Landing = () => {
             <Link to="/about" className="hover:text-foreground">About</Link>
             <Link to="/pricing" className="hover:text-foreground">Pricing</Link>
             <Link to="/explore" className="hover:text-foreground">Explore</Link>
+            <Link to="/terms" className="hover:text-foreground">Terms</Link>
+            <Link to="/privacy" className="hover:text-foreground">Privacy</Link>
           </div>
         </div>
       </footer>

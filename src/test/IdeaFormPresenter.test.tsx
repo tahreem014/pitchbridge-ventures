@@ -74,6 +74,17 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 vi.mock("@/hooks/useAuth", () => ({ useAuth: () => auth }));
+// The profile & identity gate is covered by IdeaFormIdentity.test.tsx; here the founder's profile is complete.
+vi.mock("@/hooks/useProfileCompletion", () => ({
+  useProfileCompletion: () => ({ loading: false, error: null, completion: { complete: true, missing: [] }, reload: async () => {} }),
+}));
+// The identity-verification gate is covered by IdeaFormIdentity.test.tsx; here the founder's identity is verified.
+vi.mock("@/hooks/useIdentityVerification", async importOriginal => ({
+  ...(await importOriginal<typeof import("@/hooks/useIdentityVerification")>()),
+  useMyVerification: () => ({ loading: false, error: null, reload: async () => {}, verification: {
+    status: "verified", legalName: "Tahreem Nisa", cnicLast4: "5671", submittedAt: "2026-11-30T10:00:00Z", reviewedAt: "2026-11-30T12:00:00Z",
+    verifiedName: "Tahreem Nisa", rejectionReason: null } }),
+}));
 vi.mock("@/components/AppShell", () => ({ AppShell: ({ children }: any) => <div>{children}</div> }));
 vi.mock("sonner", () => ({ toast }));
 

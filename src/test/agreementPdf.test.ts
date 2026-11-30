@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { PDFArray, PDFDocument, PDFRawStream, decodePDFRawStream } from "pdf-lib";
 import { buildAgreementPdf, pdfFileName } from "@/lib/agreementPdf";
-import { DISCLAIMER, ESIGN_NOTICE, TEMPLATE_V1, TEMPLATE_V2, TEMPLATE_V3, TEMPLATE_VERSION, buildClauses } from "@/lib/agreementText";
+import { DISCLAIMER, ESIGN_NOTICE, TEMPLATE_V1, TEMPLATE_V2, TEMPLATE_V3, TEMPLATE_V4, TEMPLATE_VERSION, buildClauses } from "@/lib/agreementText";
 import { HASH, draftAgreement, fullySignedAgreement, makeAgreement, partiallySignedAgreement, pendingAgreement } from "./agreementFixtures";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
@@ -248,8 +248,9 @@ describe("agreement wording", () => {
     ]);
     expect(clauses[2].table?.foot).toEqual(["", "Total", "$40,000.00", ""]);
     expect(clauses.at(-1)?.paragraphs.at(-1)).toBe(`Fingerprint of this version: ${HASH}`);
-    expect(TEMPLATE_VERSION).toBe(TEMPLATE_V3);   // what every new agreement uses (role-based); the fixture above is an old (v1) one
+    expect(TEMPLATE_VERSION).toBe(TEMPLATE_V4);   // what every new agreement uses (role-based, with the ownership section); the fixture above is an old (v1) one
     expect(TEMPLATE_V2).not.toBe(TEMPLATE_V3);
+    expect(TEMPLATE_V3).not.toBe(TEMPLATE_V4);
     expect(DISCLAIMER).toMatch(/not been reviewed by a lawyer/);
   });
 

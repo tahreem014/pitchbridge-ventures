@@ -11,6 +11,8 @@ import ResetPassword from "./pages/ResetPassword";
 import Explore from "./pages/Explore";
 import About from "./pages/About";
 import Pricing from "./pages/Pricing";
+import TermsOfService from "./pages/TermsOfService";
+import PrivacyPolicy from "./pages/PrivacyPolicy";
 import EntrepreneurMicrosite from "./pages/EntrepreneurMicrosite";
 import CompanyMicrosite from "./pages/CompanyMicrosite";
 import Dashboard from "./pages/app/Dashboard";
@@ -25,10 +27,12 @@ import Microsite from "./pages/app/Microsite";
 import Messages from "./pages/app/Messages";
 import Portfolio from "./pages/app/Portfolio";
 import Analytics from "./pages/app/Analytics";
+import Growth from "./pages/app/Growth";
 import Proposals from "./pages/app/Proposals";
 import Access from "./pages/app/Access";
 import Agreements from "./pages/app/Agreements";
 import AgreementDetail from "./pages/app/AgreementDetail";
+import Verification from "./pages/app/Verification";
 import { AdminUsers, AdminIdeas, AdminReports } from "./pages/app/Placeholder";
 import NotFound from "./pages/NotFound";
 
@@ -47,6 +51,9 @@ const App = () => (
             <Route path="/about" element={<About />} />
             <Route path="/pricing" element={<Pricing />} />
 <Route path="/auth" element={<Auth />} />
+            {/* Public: both documents can be read without signing in. */}
+            <Route path="/terms" element={<TermsOfService />} />
+            <Route path="/privacy" element={<PrivacyPolicy />} />
             <Route path="/reset-password" element={<ResetPassword />} />
             {/* Public: anyone can open a published entrepreneur microsite without signing in. */}
             <Route path="/entrepreneurs/:slug" element={<EntrepreneurMicrosite />} />
@@ -56,6 +63,7 @@ const App = () => (
             <Route path="/app" element={<RequireAuth><Dashboard /></RequireAuth>} />
             <Route path="/app/profile" element={<RequireAuth><Profile /></RequireAuth>} />
             <Route path="/app/microsite" element={<RequireAuth roles={["entrepreneur"]}><Microsite /></RequireAuth>} />
+            <Route path="/app/verification" element={<RequireAuth roles={["entrepreneur"]}><Verification /></RequireAuth>} />
             <Route path="/app/ideas" element={<RequireAuth roles={["entrepreneur","admin"]}><MyIdeas /></RequireAuth>} />
             <Route path="/app/ideas/new" element={<RequireAuth roles={["entrepreneur","admin"]}><IdeaForm /></RequireAuth>} />
             <Route path="/app/ideas/:id/edit" element={<RequireAuth roles={["entrepreneur","admin"]}><IdeaForm /></RequireAuth>} />
@@ -69,7 +77,9 @@ const App = () => (
             <Route path="/app/agreements" element={<RequireAuth><Agreements /></RequireAuth>} />
             <Route path="/app/agreements/:id" element={<RequireAuth><AgreementDetail /></RequireAuth>} />
             <Route path="/app/analytics" element={<RequireAuth roles={["entrepreneur","admin"]}><Analytics /></RequireAuth>} />
-            <Route path="/app/portfolio" element={<RequireAuth roles={["investor","admin"]}><Portfolio /></RequireAuth>} />
+            {/* The founder and everyone with a fully signed agreement on a startup; the database decides what each one sees. */}
+            <Route path="/app/growth" element={<RequireAuth><Growth /></RequireAuth>} />
+            <Route path="/app/portfolio"element={<RequireAuth roles={["investor","admin"]}><Portfolio /></RequireAuth>} />
             <Route path="/app/admin/users" element={<RequireAuth roles={["admin"]}><AdminUsers /></RequireAuth>} />
             <Route path="/app/admin/ideas" element={<RequireAuth roles={["admin"]}><AdminIdeas /></RequireAuth>} />
             <Route path="/app/admin/reports" element={<RequireAuth roles={["admin"]}><AdminReports /></RequireAuth>} />

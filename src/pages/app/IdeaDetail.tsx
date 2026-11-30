@@ -9,6 +9,7 @@ import { Progress } from "@/components/ui/progress";
 import { useAuth } from "@/hooks/useAuth";
 import { SendProposalDialog } from "@/components/SendProposalDialog";
 import { PitchAccessCard } from "@/components/pitch/PitchAccessCard";
+import { PublicMaterials } from "@/components/pitch/PitchDocuments";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { displayName, initialsOf } from "@/lib/messages";
 import { micrositePath } from "@/lib/microsite";
@@ -17,7 +18,9 @@ import { companyStageLabel, PresenterForm, presenterTypeOf, rowToPresenter } fro
 import { PresenterBadge } from "@/components/pitch/PresenterBadge";
 import { CompanyLogo, PresenterProfile } from "@/components/pitch/PresenterProfile";
 import { canViewHistory } from "@/lib/contributions";
-import { Heart, MessageSquare, Send, ArrowLeft, Globe, Building2, History } from "lucide-react";
+import { FounderVerifiedBadge } from "@/components/identity/VerifiedBadge";
+import { AccessState, UNLOCK_STATUS_LABELS, canRequestAccess } from "@/lib/pitchAccess";
+import { Heart, MessageSquare, Send, ArrowLeft, Globe, Building2, History, KeyRound, LockKeyhole, LockKeyholeOpen } from "lucide-react";
 import { toast } from "sonner";
 
 const IdeaDetail = () => {
@@ -37,6 +40,10 @@ const IdeaDetail = () => {
   const [companyPage, setCompanyPage] = useState<CompanyPageLink | null>(null);
   // The contribution history is open to the founder and to people with a fully signed agreement on this idea.
   const [canSeeHistory, setCanSeeHistory] = useState(false);
+  // Where this participant stands with the private part of the idea (reported by the Detailed pitch card), and a
+  // counter the header button bumps to open the unlock form there.
+  const [unlockState, setUnlockState] = useState<AccessState | null>(null);
+  const [unlockSignal, setUnlockSignal] = useState(0);
 
   useEffect(() => {
     (async () => {
@@ -100,6 +107,11 @@ const IdeaDetail = () => {
     });
   };
 
+  const showUnlock = () => {
+    document.getElementById("detailed-pitch")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    if (unlockState && canRequestAccess(unlockState)) setUnlockSignal(n => n + 1);
+  };
+
   if (!idea) return <AppShell title="Idea"><div className="p-8 text-muted-foreground">Loading…</div></AppShell>;
   const pct = idea.funding_target ? Math.min(100, (Number(idea.funding_raised) / Number(idea.funding_target)) * 100) : 0;
   const isCompany = presenterTypeOf(idea.presenter_type) === "company";
@@ -119,6 +131,7 @@ const IdeaDetail = () => {
               <div className="flex-1 min-w-0">
                 <div className="flex flex-wrap gap-2 mb-3">
                   <PresenterBadge type={idea.presenter_type} companyName={companyName} />
+                  <FounderVerifiedBadge userId={idea.user_id} size="md" label="Verified founder" />
                   <Badge>{idea.category}</Badge>
                   <Badge variant="outline">{idea.stage?.replace("_"," ")}</Badge>
                 </div>
@@ -132,8 +145,18 @@ const IdeaDetail = () => {
                   </Button>
                 )}
                 <Button variant="outline" onClick={toggleFav}><Heart className={`h-4 w-4 mr-1 ${isFav ? "fill-destructive text-destructive" : ""}`} /> {isFav ? "Saved" : "Save"}</Button>
+                {role === "investor" && user?.id !== idea.user_id && idea.has_detailed_pitch && unlockState && (
+                  canRequestAccess(unlockState) ? (
+                    <Button className="bg-gradient-primary" onClick={showUnlock}><KeyRound className="h-4 w-4 mr-1" /> Unlock Idea</Button>
+                  ) : (
+                    <Button variant="outline" onClick={showUnlock} aria-label={`Unlock status: ${UNLOCK_STATUS_LABELS[unlockState]}`}>
+                      {unlockState === "granted" ? <LockKeyholeOpen className="h-4 w-4 mr-1" /> : <LockKeyhole className="h-4 w-4 mr-1" />}
+                      {unlockState === "granted" ? "Unlocked" : UNLOCK_STATUS_LABELS[unlockState]}
+                    </Button>
+                  )
+                )}
                 {role === "investor" && user?.id !== idea.user_id && (
-                  <Button className="bg-gradient-primary" onClick={sendProposal}><Send className="h-4 w-4 mr-1" /> Send proposal</Button>
+                  <Button variant={idea.has_detailed_pitch ? "outline" : "default"} className={idea.has_detailed_pitch ? "" : "bg-gradient-primary"} onClick={sendProposal}><Send className="h-4 w-4 mr-1" /> Send proposal</Button>
                 )}
               </div>
             </div>
@@ -149,6 +172,7 @@ const IdeaDetail = () => {
                 <a href={idea.video_url} target="_blank" rel="noopener" className="inline-block mt-6 text-primary text-sm hover:underline">▶ Watch pitch video</a>
               )}
             </Card>
+            <PublicMaterials ideaId={idea.id} />
             <PresenterProfile type={idea.presenter_type} presenter={presenter} profile={profile} ideaStage={idea.stage} />
           </div>
           <div className="space-y-4">
@@ -194,7 +218,10 @@ const IdeaDetail = () => {
                   <AvatarFallback className="bg-gradient-primary text-white text-sm">{initialsOf(displayName(profile?.full_name))}</AvatarFallback>
                 </Avatar>
                 <div className="min-w-0">
-                  <div className="font-semibold truncate">{profile?.full_name ?? "Founder"}</div>
+                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 min-w-0">
+                    <span className="font-semibold break-words min-w-0">{profile?.full_name ?? "Founder"}</span>
+                    <FounderVerifiedBadge userId={idea.user_id} />
+                  </div>
                   {profile?.headline && <div className="text-xs text-muted-foreground">{profile.headline}</div>}
                 </div>
               </div>
@@ -214,7 +241,7 @@ const IdeaDetail = () => {
           </div>
         </div>
 
-        <PitchAccessCard idea={idea} userId={user?.id} role={role} />
+        <PitchAccessCard idea={idea} userId={user?.id} role={role} unlockSignal={unlockSignal} onStateChange={setUnlockState} />
       </div>
       {user && (
         <SendProposalDialog open={proposalOpen} onOpenChange={setProposalOpen} idea={idea} investorId={user.id} />

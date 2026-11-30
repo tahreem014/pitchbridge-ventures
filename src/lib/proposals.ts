@@ -34,6 +34,9 @@ export interface ProposalItem {
   idea: { id: string; title: string; category: string | null } | null;
   // the agreement started by accepting this proposal; null for older deals that have none
   agreement?: { id: string; status: AgreementStatus } | null;
+  // sent with Unlock Idea: the participant already accepted the founder's confidentiality terms, and accepting the
+  // proposal also unlocks the detailed pitch for them
+  unlock?: { status: string } | null;
   // the other person: the participant when you are the founder, the founder when you are the participant
   counterpart: Counterpart;
 }

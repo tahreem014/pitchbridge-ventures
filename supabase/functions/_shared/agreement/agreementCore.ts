@@ -21,10 +21,16 @@ export type SignatureMethod = "confirm" | "typed_name_otp";
 
 export const TEMPLATE_V1 = "agreement-template-v1";
 export const TEMPLATE_V2 = "agreement-template-v2";
-// v3 has a separate document for each participation type. Every new agreement uses it.
+// v3 has a separate document for each participation type.
 export const TEMPLATE_V3 = "agreement-template-v3";
+// v4 is v3 plus the "Idea ownership and contribution protection" section. Every new agreement uses it, and so does
+// any draft whose terms are saved again.
+export const TEMPLATE_V4 = "agreement-template-v4";
+export const CURRENT_TEMPLATE = TEMPLATE_V4;
 // Agreements written on the v1 template were confirmed with one click. Their wording never changes.
 export const isElectronicTemplate = (template: string) => template !== TEMPLATE_V1;
+// Only v4 documents have the ownership section; older ones keep the wording they were written (or signed) on.
+export const hasOwnershipSection = (template: string) => template === TEMPLATE_V4;
 
 export const TYPE_LABELS: Record<AgreementType, string> = {
   equity: "Equity investment", loan: "Loan", other: "Other arrangement",
@@ -47,6 +53,58 @@ export const IP_LABELS: Record<IpOwnership, string> = {
   licensed: "The contractor owns it; the startup gets a licence",
   contractor: "The contractor owns the work",
 };
+export const IP_CHOICES: IpOwnership[] = ["startup", "licensed", "contractor"];
+// The same choice for any participation type ("contractor" is the stored value for "the participant keeps it").
+export const ipOwnershipLabel = (choice: IpOwnership, type: ParticipationType) => {
+  if (choice === "startup") return IP_LABELS.startup;
+  const role = PARTICIPATION_LABELS[type].toLowerCase();
+  return choice === "licensed" ? `The ${role} owns it; the startup gets a licence` : `The ${role} owns the work`;
+};
+
+// What happens to the original idea and the intellectual property that existed before the agreement (template v4).
+// Nothing is transferred or licensed unless the parties choose so and write down the terms.
+export type ExistingIp = "retained" | "licensed" | "transferred";
+export const EXISTING_IP_CHOICES: ExistingIp[] = ["retained", "licensed", "transferred"];
+export const EXISTING_IP_LABELS: Record<ExistingIp, string> = {
+  retained: "Not transferred or licensed",
+  licensed: "Licensed on written terms",
+  transferred: "Transferred on written terms",
+};
+export const EXISTING_IP_HELP: Record<ExistingIp, string> = {
+  retained: "The original idea and existing IP stay with their owner. The participant may only use them to carry out this agreement.",
+  licensed: "The owner keeps them and gives the participant permission to use them on the terms you write.",
+  transferred: "Some existing IP changes owner. Write exactly what is transferred and to whom.",
+};
+export const isExistingIp = (value: unknown): value is ExistingIp => (EXISTING_IP_CHOICES as unknown[]).includes(value);
+
+// What a new agreement expects from the participant until the parties write their own (the database uses the same text).
+export const defaultExpectedContributions = (type: ParticipationType, amount: number | null): string => {
+  switch (type) {
+    case "investor":
+      return "Provide the funds set out in this agreement on the agreed schedule. Any advice, introductions or other help the Investor offers is voluntary unless this agreement says otherwise.";
+    case "equity_holder":
+      return amount == null
+        ? "No work or money is expected in return for the equity, unless the conditions in this agreement say otherwise."
+        : "Pay the agreed price for the equity on the agreed schedule. No work is expected unless the conditions in this agreement say otherwise.";
+    case "co_founder":
+      return "Work on the Project in the role and with the time commitment set out in this agreement, and carry out the responsibilities listed in it.";
+    case "contractor":
+      return "Deliver the services and deliverables set out in this agreement, to the agreed timeline.";
+  }
+};
+export const DEFAULT_CREATOR_ROLE = "Founder";
+
+// The original creator record, copied into a v4 agreement by the database from the idea's ownership history. People
+// cannot edit it, and it is part of what each party signs.
+export interface IdeaOrigin {
+  creator_id: string | null;
+  creator_name: string | null;
+  idea_title: string | null;     // the title when the idea was first submitted
+  submitted_at: string;          // ISO time, UTC
+  pitch_version: number | null;  // the version of the pitch the record matches
+  content_hash: string | null;   // fingerprint of the original pitch
+  source: "submission" | "backfill" | "idea";
+}
 
 export const INVESTMENT_TYPES: InvestmentType[] = ["equity", "loan", "other"];
 export const isInvestmentType = (type: string): type is InvestmentType => (INVESTMENT_TYPES as string[]).includes(type);
@@ -82,6 +140,14 @@ export interface AgreementTerms {
   ip_terms?: string;             // template v3, any type: extra intellectual property terms
   termination_terms?: string;    // template v3, any type: extra duration and termination terms
   contribution_terms?: string;   // template v3, any type: how contributions are recognised and what is agreed about the idea's ownership
+                                 // (in v4: how future contributions are handled)
+  // template v4, any type: idea ownership and contribution protection
+  idea_origin?: IdeaOrigin;      // set by the database only
+  creator_role?: string;         // the original creator's role in the startup
+  existing_ip?: ExistingIp;      // what happens to the original idea and the existing IP
+  existing_ip_details?: string;  // the licence or transfer terms (only when licensed or transferred)
+  expected_contributions?: string;
+  ownership_change_terms?: string;
   // investment (equity, loan, other)
   equity_percent?: number;       // also co-founder (optional) and equity holder
   interest_rate?: number;
@@ -277,10 +343,26 @@ export const toTerms = (value: unknown): AgreementTerms => {
     services: optional("services"), deliverables: optional("deliverables"), timeline: optional("timeline"),
     compensation_terms: optional("compensation_terms"), compensation_amount: numeric("compensation_amount"),
     ip_ownership: ip === "startup" || ip === "licensed" || ip === "contractor" ? ip : undefined,
+    // template v4
+    idea_origin: toIdeaOrigin(t.idea_origin), creator_role: optional("creator_role"),
+    existing_ip: isExistingIp(t.existing_ip) ? t.existing_ip : undefined, existing_ip_details: optional("existing_ip_details"),
+    expected_contributions: optional("expected_contributions"), ownership_change_terms: optional("ownership_change_terms"),
   };
   for (const [key, value] of Object.entries(extra)) if (value !== undefined) (terms as unknown as Record<string, unknown>)[key] = value;
   return terms;
 };
+
+function toIdeaOrigin(value: unknown): IdeaOrigin | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const o = value as Record<string, unknown>;
+  if (typeof o.submitted_at !== "string") return undefined;
+  const text = (key: string) => (typeof o[key] === "string" && (o[key] as string).trim() ? (o[key] as string) : null);
+  return {
+    creator_id: text("creator_id"), creator_name: text("creator_name"), idea_title: text("idea_title"), submitted_at: o.submitted_at,
+    pitch_version: typeof o.pitch_version === "number" ? o.pitch_version : null, content_hash: text("content_hash"),
+    source: o.source === "submission" || o.source === "backfill" ? o.source : "idea",
+  };
+}
 
 type Snapshot = { name?: string | null; email?: string | null } | undefined;
 

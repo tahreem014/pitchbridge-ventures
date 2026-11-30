@@ -6,7 +6,7 @@ import { RoleSwitcher } from "./RoleSwitcher";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Lightbulb, Compass, MessageSquare, Heart, BarChart3,
-  Users, FileCheck, Flag, Send, Briefcase, User, LogOut, Plus, ShieldCheck, FileSignature, Globe,
+  Users, FileCheck, Flag, Send, Briefcase, User, LogOut, Plus, ShieldCheck, FileSignature, Globe, TrendingUp, BadgeCheck,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarGroup, SidebarGroupContent, SidebarGroupLabel,
@@ -22,11 +22,13 @@ const entrepreneurNav = [
   { title: "Dashboard", url: "/app", icon: LayoutDashboard },
   { title: "My Ideas", url: "/app/ideas", icon: Lightbulb },
   { title: "My microsite", url: "/app/microsite", icon: Globe },
+  { title: "Profile & identity", url: "/app/profile", icon: BadgeCheck },
   { title: "Proposals", url: "/app/proposals", icon: Send },
   { title: "Agreements", url: "/app/agreements", icon: FileSignature },
   { title: "Pitch access", url: "/app/access", icon: ShieldCheck },
   { title: "Messages", url: "/app/messages", icon: MessageSquare },
   { title: "Analytics", url: "/app/analytics", icon: BarChart3 },
+  { title: "Growth & Performance", url: "/app/growth", icon: TrendingUp },
 ];
 const investorNav = [
   { title: "Dashboard", url: "/app", icon: LayoutDashboard },
@@ -36,6 +38,7 @@ const investorNav = [
   { title: "Agreements", url: "/app/agreements", icon: FileSignature },
   { title: "Pitch access", url: "/app/access", icon: ShieldCheck },
   { title: "Portfolio", url: "/app/portfolio", icon: Briefcase },
+  { title: "Growth & Performance", url: "/app/growth", icon: TrendingUp },
   { title: "Messages", url: "/app/messages", icon: MessageSquare },
 ];
 const adminNav = [
@@ -98,6 +101,12 @@ function AppSidebar() {
         )}
       </SidebarContent>
       <SidebarFooter className="p-3 border-t border-sidebar-border">
+        {!collapsed && (
+          <nav aria-label="Legal" className="mb-2 flex gap-3 px-1 text-[11px] text-sidebar-foreground/60">
+            <Link to="/terms" className="hover:text-sidebar-foreground hover:underline">Terms</Link>
+            <Link to="/privacy" className="hover:text-sidebar-foreground hover:underline">Privacy</Link>
+          </nav>
+        )}
         <div className="flex items-center gap-2">
           <Avatar className="h-8 w-8">
             {myAvatar && <AvatarImage src={myAvatar} alt="Your profile photo" />}

@@ -71,7 +71,7 @@ describe("Microsite editor", () => {
     await waitFor(() => expect(slugInput().value).toBe("tahreem-nisa"));
     save();
     await waitFor(() => expect(db.upserts).toHaveLength(1));
-    expect(db.upserts[0]).toMatchObject({ user_id: ME, slug: "tahreem-nisa", is_published: false, skills: [], experience: [], education: [], achievements: [], linkedin_url: null });
+    expect(db.upserts[0]).toMatchObject({ user_id: ME, slug: "tahreem-nisa", is_published: false });
     expect(db.upsertOptions[0]).toEqual({ onConflict: "user_id" });
     await waitFor(() => expect(toast.success).toHaveBeenCalled());
     expect(toast.success.mock.calls[0][0]).toMatch(/hidden until you publish/i);
@@ -145,93 +145,29 @@ describe("Microsite editor", () => {
     expect(screen.getByText("Not saved yet")).toBeInTheDocument();
   });
 
-  it("adds skills with Enter, ignores duplicates and removes them", async () => {
+  it("shows the professional details from the profile without letting them be edited here", async () => {
+    db.site = { ...savedSite, education: [{ school: "LUMS" }], experience: [{ role: "Founder", organization: "Acme" }] };
     renderPage();
-    await waitFor(() => expect(slugInput().value).toBe("tahreem-nisa"));
-    const input = screen.getByLabelText("Add a skill");
-    fireEvent.change(input, { target: { value: "Fundraising" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(screen.getByText("Fundraising")).toBeInTheDocument();
-    expect(input).toHaveValue("");
-
-    fireEvent.change(input, { target: { value: "fundraising" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(toast.error).toHaveBeenCalledWith("That skill is already on your list.");
-    expect(screen.getAllByText(/fundraising/i)).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole("button", { name: "Remove Fundraising" }));
-    expect(screen.queryByText("Fundraising")).not.toBeInTheDocument();
+    await waitFor(() => expect(slugInput().value).toBe("tahreem"));
+    const details = screen.getByLabelText("Professional details from your profile");
+    expect(details).toHaveTextContent("Skills1");
+    expect(details).toHaveTextContent("Education1");
+    expect(details).toHaveTextContent("Work experience1");
+    expect(details).toHaveTextContent("AchievementsNone yet");
+    expect(screen.queryByLabelText("Add a skill")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("LinkedIn")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /edit skills, education and experience/i })).toHaveAttribute("href", "/app/profile?section=professional");
   });
 
-  it("saves a skill that was typed but not yet added", async () => {
+  it("never sends private or profile data, only the page settings and company details it edits", async () => {
+    db.site = { ...savedSite };
     renderPage();
-    await waitFor(() => expect(slugInput().value).toBe("tahreem-nisa"));
-    fireEvent.change(screen.getByLabelText("Add a skill"), { target: { value: "Design" } });
+    await waitFor(() => expect(slugInput().value).toBe("tahreem"));
     save();
     await waitFor(() => expect(db.upserts).toHaveLength(1));
-    expect(db.upserts[0].skills).toEqual(["Design"]);
-  });
-
-  it("saves experience, education and achievements and drops empty entries", async () => {
-    renderPage();
-    await waitFor(() => expect(slugInput().value).toBe("tahreem-nisa"));
-
-    fireEvent.click(screen.getByRole("button", { name: /add experience/i }));
-    fireEvent.change(screen.getByLabelText("Role"), { target: { value: " Founder " } });
-    fireEvent.change(screen.getByLabelText("Organization"), { target: { value: "Acme" } });
-    fireEvent.change(screen.getAllByLabelText("From (year)")[0], { target: { value: "2021" } });
-    fireEvent.click(screen.getByRole("button", { name: /add experience/i })); // left empty on purpose
-
-    fireEvent.click(screen.getByRole("button", { name: /add education/i }));
-    fireEvent.change(screen.getByLabelText("School or university"), { target: { value: "LUMS" } });
-
-    fireEvent.click(screen.getByRole("button", { name: /add achievement/i }));
-    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Won a prize" } });
-
-    save();
-    await waitFor(() => expect(db.upserts).toHaveLength(1));
-    expect(db.upserts[0].experience).toEqual([{ role: "Founder", organization: "Acme", start_year: "2021", end_year: "", description: "" }]);
-    expect(db.upserts[0].education).toEqual([{ school: "LUMS", degree: "", field: "", start_year: "", end_year: "" }]);
-    expect(db.upserts[0].achievements).toEqual([{ title: "Won a prize", description: "" }]);
-  });
-
-  it("only lets years be typed as digits and refuses an end year before the start year", async () => {
-    renderPage();
-    await waitFor(() => expect(slugInput().value).toBe("tahreem-nisa"));
-    fireEvent.click(screen.getByRole("button", { name: /add experience/i }));
-    fireEvent.change(screen.getByLabelText("Role"), { target: { value: "Founder" } });
-    const [from] = screen.getAllByLabelText("From (year)");
-    fireEvent.change(from, { target: { value: "20a21" } });
-    expect(from).toHaveValue("2021");
-    fireEvent.change(screen.getAllByLabelText("To (year)")[0], { target: { value: "2019" } });
-    save();
-    await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(toast.error.mock.calls[0][0]).toMatch(/before its start year/);
-    expect(db.upserts).toHaveLength(0);
-  });
-
-  it("accepts only a LinkedIn link and saves it as https", async () => {
-    renderPage();
-    await waitFor(() => expect(slugInput().value).toBe("tahreem-nisa"));
-    fireEvent.change(screen.getByLabelText("LinkedIn"), { target: { value: "https://example.com/me" } });
-    save();
-    await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(db.upserts).toHaveLength(0);
-
-    fireEvent.change(screen.getByLabelText("LinkedIn"), { target: { value: "linkedin.com/in/tahreem" } });
-    save();
-    await waitFor(() => expect(db.upserts).toHaveLength(1));
-    expect(db.upserts[0].linkedin_url).toBe("https://linkedin.com/in/tahreem");
-  });
-
-  it("never sends private or profile data, only the microsite's own fields", async () => {
-    renderPage();
-    await waitFor(() => expect(slugInput().value).toBe("tahreem-nisa"));
-    save();
-    await waitFor(() => expect(db.upserts).toHaveLength(1));
+    // Skills, education, experience, achievements and LinkedIn belong to the profile form; leaving them out keeps them.
     expect(Object.keys(db.upserts[0]).sort()).toEqual([
-      "achievements", "company_description", "company_industry", "company_role", "education", "experience",
-      "is_published", "linkedin_url", "skills", "slug", "user_id",
+      "company_description", "company_industry", "company_role", "is_published", "slug", "user_id",
     ]);
   });
 

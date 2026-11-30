@@ -24,7 +24,14 @@ describe("terms form", () => {
       { dueDate: "2026-12-01", amount: "25000", note: "First tranche" },
       { dueDate: "2027-02-01", amount: "15000", note: "" },
     ]);
-    expect(termsFromForm(form)).toEqual({ type: "equity", terms: a.terms });
+    // An agreement written before the ownership section gains its default terms, so saving it adds the section.
+    expect(termsFromForm(form)).toEqual({
+      type: "equity",
+      terms: {
+        ...a.terms, creator_role: "Founder", existing_ip: "retained", ip_ownership: "startup",
+        expected_contributions: "Provide the funds set out in this agreement on the agreed schedule. Any advice, introductions or other help the Investor offers is voluntary unless this agreement says otherwise.",
+      },
+    });
   });
 
   it("sends only the fields of the chosen type, so switching type leaves nothing behind", () => {
