@@ -5,3 +5,10 @@ verify_jwt = true
 
 [functions.agreement-signing]
 verify_jwt = true
+
+[functions.payments]
+verify_jwt = true
+
+# Safepay is not a signed-in user; the webhook is authenticated by its HMAC signature instead.
+[functions.safepay-webhook]
+verify_jwt = false

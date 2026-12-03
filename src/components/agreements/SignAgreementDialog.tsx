@@ -39,6 +39,7 @@ export const SignAgreementDialog = ({ agreement, otherName, onSigned, onClose }:
   const [consent, setConsent] = useState(false);
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState("");
+  const [testMode, setTestMode] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [verified, setVerified] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -52,7 +53,7 @@ export const SignAgreementDialog = ({ agreement, otherName, onSigned, onClose }:
   useEffect(() => {
     if (!agreementId) return;
     setStep("review"); setReachedEnd(false); setRead(false); setName(""); setNameTouched(false); setConsent(false);
-    setCode(""); setSentTo(""); setCooldown(0); setVerified(false); setBusy(false); setError(null);
+    setCode(""); setSentTo(""); setTestMode(false); setCooldown(0); setVerified(false); setBusy(false); setError(null);
   }, [agreementId, version]);
 
   useEffect(() => {
@@ -96,7 +97,7 @@ export const SignAgreementDialog = ({ agreement, otherName, onSigned, onClose }:
     setBusy(true); setError(null);
     try {
       const sent = await sendSigningCode(agreement.id, agreement.version);
-      setSentTo(sent.sentTo); setCooldown(sent.resendAfterSeconds); setCode(""); setVerified(false);
+      setSentTo(sent.sentTo); setTestMode(sent.testMode === true); setCooldown(sent.resendAfterSeconds); setCode(""); setVerified(false);
       setStep("verify");
     } catch (e) { fail(e); }
     setBusy(false);
@@ -216,6 +217,15 @@ export const SignAgreementDialog = ({ agreement, otherName, onSigned, onClose }:
                     and only for signing this version.
                   </p>
                 </div>
+                {testMode && (
+                  <div role="note" data-testid="test-mode" className="rounded-xl border border-amber-500/40 bg-amber-500/5 px-4 py-3 text-xs">
+                    <p className="font-medium">Test mode: no email was sent.</p>
+                    <p className="mt-1 text-muted-foreground">
+                      In the Supabase dashboard open Edge Functions &gt; agreement-signing &gt; Logs and copy the {SIGNING.codeLength}-digit code from the newest
+                      "SIGNING TEST MODE" line. The project owner switches test mode off by deleting the SIGNING_TEST_MODE secret.
+                    </p>
+                  </div>
+                )}
                 <div className="space-y-1.5">
                   <Label htmlFor="signing-code">Code from the email</Label>
                   <InputOTP id="signing-code" maxLength={SIGNING.codeLength} pattern={REGEXP_ONLY_DIGITS} value={code} onChange={setCode} disabled={busy || verified} inputMode="numeric" autoComplete="one-time-code">

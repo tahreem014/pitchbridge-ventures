@@ -33,6 +33,8 @@ import Access from "./pages/app/Access";
 import Agreements from "./pages/app/Agreements";
 import AgreementDetail from "./pages/app/AgreementDetail";
 import Verification from "./pages/app/Verification";
+import PaymentCheckout from "./pages/app/PaymentCheckout";
+import PaymentStatus from "./pages/app/PaymentStatus";
 import { AdminUsers, AdminIdeas, AdminReports } from "./pages/app/Placeholder";
 import NotFound from "./pages/NotFound";
 
@@ -76,6 +78,8 @@ const App = () => (
             <Route path="/app/proposals" element={<RequireAuth><Proposals /></RequireAuth>} />
             <Route path="/app/agreements" element={<RequireAuth><Agreements /></RequireAuth>} />
             <Route path="/app/agreements/:id" element={<RequireAuth><AgreementDetail /></RequireAuth>} />
+            <Route path="/app/agreements/:id/pay/:index" element={<RequireAuth><PaymentCheckout /></RequireAuth>} />
+            <Route path="/app/payments/:id" element={<RequireAuth><PaymentStatus /></RequireAuth>} />
             <Route path="/app/analytics" element={<RequireAuth roles={["entrepreneur","admin"]}><Analytics /></RequireAuth>} />
             {/* The founder and everyone with a fully signed agreement on a startup; the database decides what each one sees. */}
             <Route path="/app/growth" element={<RequireAuth><Growth /></RequireAuth>} />

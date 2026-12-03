@@ -5,6 +5,10 @@
 //   MAIL_FROM             the sender, for example  PitchBridge <signing@your-verified-domain.com>
 //   AGREEMENT_OTP_PEPPER  (optional) a long random string that keys the code hashes. If it is missing the
 //                         service-role key is used, which is also secret and is never stored in the database.
+//   SIGNING_TEST_MODE     (optional, for trying the feature on localhost) set to "true" and NO email is sent: the code
+//                         is written to this function's logs (Supabase dashboard > Edge Functions > agreement-signing >
+//                         Logs), which only the project owner can read. Delete the secret to switch it off again.
+//                         Leave it unset for real users: then the code only ever travels by email.
 // SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are provided by Supabase itself.
 import { createClient } from "@supabase/supabase-js";
 import { AGREEMENT_COLUMNS, CONFIRMATION_COLUMNS, toAgreementItem, type AgreementRow, type ConfirmationRow, type ProfileRow } from "../_shared/agreement/agreementCore.ts";
@@ -30,7 +34,13 @@ async function hmac(message: string): Promise<string> {
   return hex(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message)));
 }
 
-async function sendEmail(mail: Mail): Promise<void> {
+async function sendEmail(mail: Mail): Promise<void | "logged"> {
+  if (Deno.env.get("SIGNING_TEST_MODE") === "true") {
+    // Test mode: the code goes to the function's own logs instead of an inbox. Loud on purpose, so nobody leaves it on by accident.
+    console.warn(`[SIGNING TEST MODE] No email was sent. Signing code for ${mail.to}:
+${mail.text}`);
+    return "logged";
+  }
   const apiKey = Deno.env.get("RESEND_API_KEY");
   const from = Deno.env.get("MAIL_FROM");
   if (!apiKey || !from) throw new MailNotConfigured();

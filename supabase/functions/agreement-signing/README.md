@@ -23,7 +23,15 @@ Set these once (Project settings > Edge Functions > Secrets, or `supabase secret
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by Supabase.
 
-If the mail secrets are missing the function **fails closed**: it answers 503 `email_not_configured`, no code exists, and nobody can sign.
+### Test mode (for trying it on localhost, no email service needed)
+
+Set one secret, `SIGNING_TEST_MODE` = `true`. Then **no email is sent**: the code is written to the function's logs instead
+(Supabase dashboard > Edge Functions > agreement-signing > Logs, look for the newest "SIGNING TEST MODE" line), and the signing dialog says so.
+Only the project owner can read those logs, the code is still tied to one person, one agreement and one version, and it still expires
+and locks as usual. Delete the secret to switch it off; with it unset (the default) the code only ever travels by email.
+Do not leave it on for real users.
+
+If neither test mode nor the mail secrets are set, the function **fails closed**: it answers 503 `email_not_configured`, no code exists, and nobody can sign.
 
 ## Deploy
 

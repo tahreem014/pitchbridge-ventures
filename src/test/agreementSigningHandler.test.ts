@@ -36,7 +36,7 @@ interface Harness {
   state: { agreement: AgreementItem | null; user: { id: string } | null };
 }
 
-function harness(over: { rpc?: (name: string, args: Record<string, unknown>) => RpcResult; sendEmail?: (m: Mail) => Promise<void>; code?: string } = {}): Harness {
+function harness(over: { rpc?: (name: string, args: Record<string, unknown>) => RpcResult; sendEmail?: (m: Mail) => Promise<void | "logged">; code?: string } = {}): Harness {
   const mails: Mail[] = [];
   const files = new Map<string, Uint8Array>();
   const state: Harness["state"] = { agreement: null, user: { id: INVESTOR_ID } };
@@ -121,6 +121,21 @@ describe("agreement-signing: send_code", () => {
     const res = await send(h);
     expect(JSON.stringify(await res.json())).not.toContain("482915");
     expect([...res.headers.values()].join(" ")).not.toContain("482915");
+  });
+
+  it("in test mode (the code went to the server's logs, not an email) says so, and still never returns the code", async () => {
+    const h = harness({ sendEmail: async () => "logged" });
+    const res = await send(h);
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body).toEqual({ sent_to: "pr******@demo.pitchbridge.test", expires_in: 600, resend_after: 60, test_mode: true });
+    expect(JSON.stringify(body)).not.toContain("482915");
+    expect(h.rpc).not.toHaveBeenCalledWith("void_signing_challenge", expect.anything());   // the code stays valid: it was delivered, just to the logs
+  });
+
+  it("does not mention test mode when an email was really sent", async () => {
+    const h = harness();
+    expect(await (await send(h)).json()).not.toHaveProperty("test_mode");
   });
 
   it("stores only a keyed hash: the database call never sees the code", async () => {

@@ -2,7 +2,9 @@
 //
 //   send_code   Emails a one-time code to the address registered on the caller's account (never an address the
 //               caller supplies). The code is made here, only a keyed hash of it is stored, and the code itself
-//               goes nowhere except that email: it is never returned, stored or logged.
+//               goes nowhere except that email: it is never returned, stored or logged. The one exception is the
+//               opt-in TEST MODE (secret SIGNING_TEST_MODE=true, see index.ts): no email is sent and the code is
+//               written to this function's own logs, which only the project owner can read. It is off unless set.
 //   verify_code Checks the code the person typed. Five wrong tries lock it; it lasts 10 minutes.
 //   finalize    Once both parties have signed, builds the signed PDF from the agreement as recorded in the
 //               database, stores it in the private bucket (never overwriting) and records its SHA-256.
@@ -33,8 +35,11 @@ export interface Deps {
   getUser: (token: string) => Promise<{ id: string } | null>;
   /** Calls a database function with the service role. */
   rpc: (name: string, args: Record<string, unknown>) => Promise<RpcResult>;
-  /** Sends the email. Throws MailNotConfigured when no mail service is set up, any other error when sending fails. */
-  sendEmail: (mail: Mail) => Promise<void>;
+  /**
+   * Sends the email. Throws MailNotConfigured when no mail service is set up, any other error when sending fails.
+   * Answers "logged" instead when test mode wrote the code to the function's logs rather than sending anything.
+   */
+  sendEmail: (mail: Mail) => Promise<void | "logged">;
   /** A new six-digit code, from a secure random source. */
   newCode: () => string;
   /** Keyed hash (HMAC) of a message, as hex. The key is a server secret the database never sees. */
@@ -102,9 +107,10 @@ async function sendCode(user: { id: string }, agreementId: string, version: numb
   const row = firstRow<{ challenge_id: string; email: string; idea_title: string | null; signer_name: string | null }>(begun.data);
   if (!row?.challenge_id || !row.email) return json(500, { error: "We could not start the signing check. Please try again." });
 
+  let delivery: void | "logged";
   try {
     // The address comes from the database (the account's registered email), never from the request.
-    await deps.sendEmail(signingEmail(row.email, code, { name: row.signer_name, title: row.idea_title, version }));
+    delivery = await deps.sendEmail(signingEmail(row.email, code, { name: row.signer_name, title: row.idea_title, version }));
   } catch (e) {
     await deps.rpc("void_signing_challenge", { _challenge: row.challenge_id }); // a failed send must not use up the person's tries
     if (e instanceof MailNotConfigured) {
@@ -112,7 +118,10 @@ async function sendCode(user: { id: string }, agreementId: string, version: numb
     }
     return json(502, { error: "We could not send the email. Please try again in a minute.", code: "email_failed" });
   }
-  return json(200, { sent_to: maskEmail(row.email), expires_in: SIGNING.codeMinutes * 60, resend_after: SIGNING.resendSeconds });
+  return json(200, {
+    sent_to: maskEmail(row.email), expires_in: SIGNING.codeMinutes * 60, resend_after: SIGNING.resendSeconds,
+    ...(delivery === "logged" ? { test_mode: true } : {}), // only in test mode, so the page can say where to find the code
+  });
 }
 
 async function verifyCode(user: { id: string }, agreementId: string, version: number, code: unknown, deps: Deps): Promise<Response> {

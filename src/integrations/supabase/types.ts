@@ -148,6 +148,29 @@ export type Database = {
           },
         ]
       }
+      payments: {
+        Row: {
+          agreement_id: string
+          amount: number
+          created_at: string
+          currency: string
+          failure_reason: string | null
+          id: string
+          paid_at: string | null
+          payee_id: string
+          payer_id: string
+          provider: string
+          provider_tracker: string | null
+          purpose: string
+          reference: string
+          schedule_index: number
+          status: string
+          updated_at: string
+        }
+        Insert: never
+        Update: never
+        Relationships: []
+      }
       agreement_events: {
         Row: {
           actor_id: string | null

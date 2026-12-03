@@ -44,6 +44,13 @@ describe("asking for and checking the emailed code", () => {
     expect(db.invoke).toHaveBeenCalledWith("agreement-signing", { body: { action: "send_code", agreement_id: AGREEMENT_ID, version: 3 } });
   });
 
+  it("passes on that no email was sent when the server is in test mode, and says nothing otherwise", async () => {
+    db.invoke.mockResolvedValue({ data: { sent_to: "pr******@x.test", expires_in: 600, resend_after: 60, test_mode: true }, error: null });
+    await expect(sendSigningCode(AGREEMENT_ID, 3)).resolves.toEqual({ sentTo: "pr******@x.test", expiresInSeconds: 600, resendAfterSeconds: 60, testMode: true });
+    db.invoke.mockResolvedValue({ data: { sent_to: "pr******@x.test", expires_in: 600, resend_after: 60, test_mode: false }, error: null });
+    expect(await sendSigningCode(AGREEMENT_ID, 3)).not.toHaveProperty("testMode");
+  });
+
   it("sends the typed code to be checked, and nothing else about the person", async () => {
     db.invoke.mockResolvedValue({ data: { verified: true }, error: null });
     await expect(verifySigningCode(AGREEMENT_ID, 3, "482915")).resolves.toBeUndefined();

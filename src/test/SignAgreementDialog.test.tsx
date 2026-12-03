@@ -187,6 +187,21 @@ describe("sign dialog: step 3, verify and sign", () => {
     expect(signButton()).toBeEnabled();
   });
 
+  it("says where to find the code when the server is in test mode, and says nothing about it otherwise", async () => {
+    const first = renderDialog();
+    await toCodeStep();
+    expect(screen.queryByTestId("test-mode")).not.toBeInTheDocument();
+    first.unmount();
+
+    api.sendSigningCode.mockResolvedValue({ ...sent, testMode: true });
+    renderDialog();
+    await toCodeStep();
+    const note = screen.getByTestId("test-mode");
+    expect(note).toHaveTextContent("Test mode: no email was sent.");
+    expect(note).toHaveTextContent("Edge Functions > agreement-signing > Logs");
+    expect(note).toHaveTextContent("SIGNING_TEST_MODE");
+  });
+
   it("only takes digits: letters are refused", async () => {
     renderDialog();
     await toCodeStep();

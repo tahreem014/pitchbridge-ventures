@@ -546,12 +546,14 @@ async function callSigningFunction<T>(body: Record<string, unknown>): Promise<T>
   return data as T;
 }
 
-export interface CodeSent { sentTo: string; expiresInSeconds: number; resendAfterSeconds: number }
+// testMode is only ever present (and true) when the server is in its opt-in test mode: no email was sent, and the code
+// is in the server function's logs instead.
+export interface CodeSent { sentTo: string; expiresInSeconds: number; resendAfterSeconds: number; testMode?: true }
 
 // Emails a one-time code to the address registered on the account. The code never comes back to the browser.
 export async function sendSigningCode(id: string, version: number): Promise<CodeSent> {
-  const data = await callSigningFunction<{ sent_to: string; expires_in: number; resend_after: number }>({ action: "send_code", agreement_id: id, version });
-  return { sentTo: data.sent_to, expiresInSeconds: data.expires_in, resendAfterSeconds: data.resend_after };
+  const data = await callSigningFunction<{ sent_to: string; expires_in: number; resend_after: number; test_mode?: boolean }>({ action: "send_code", agreement_id: id, version });
+  return { sentTo: data.sent_to, expiresInSeconds: data.expires_in, resendAfterSeconds: data.resend_after, ...(data.test_mode === true ? { testMode: true as const } : {}) };
 }
 
 export async function verifySigningCode(id: string, version: number, code: string): Promise<void> {

@@ -10,6 +10,7 @@ import { RejectAgreementDialog } from "@/components/agreements/RejectAgreementDi
 import { SignAgreementDialog } from "@/components/agreements/SignAgreementDialog";
 import { SignedPdfCard } from "@/components/agreements/SignedPdfCard";
 import { OwnershipSummary } from "@/components/agreements/OwnershipSummary";
+import { AgreementPayments } from "@/components/payments/AgreementPayments";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -288,6 +289,11 @@ const AgreementDetail = () => {
         </Card>
 
         {a.status === "executed" && <SignedPdfCard agreement={a} onMade={() => load(false)} />}
+
+        {/* Only an executed agreement with an agreed payment has a schedule to pay. Others never show this. */}
+        {a.status === "executed" && money && a.terms.schedule.length > 0 && (
+          <AgreementPayments agreementId={a.id} schedule={a.terms.schedule} canPay={a.investor.id === userId} />
+        )}
 
         {!editing && <OwnershipSummary agreement={a} onAddSection={isDraft && !busy ? () => { setAddingSection(true); setEditing(true); } : undefined} />}
 
